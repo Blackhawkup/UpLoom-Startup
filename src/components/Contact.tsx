@@ -28,10 +28,10 @@ export const Contact: React.FC = () => {
   ];
 
   const budgetRanges = [
-    'Under $10,000 / ₹8 Lakhs',
-    '$10,000 – $25,000 / ₹8–20 Lakhs',
-    '$25,000 – $50,000 / ₹20–40 Lakhs',
-    '$50,000+ / Institutional Scope',
+    'Under ₹1 Lakh',
+    '₹1 Lakh – ₹2 Lakhs',
+    '₹2 Lakhs – ₹3 Lakhs',
+    'Institutional Scope',
     'Flexible / Undetermined',
   ];
 
