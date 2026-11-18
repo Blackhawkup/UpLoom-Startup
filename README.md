@@ -41,12 +41,12 @@ Production-ready digital presence for **UpLoom**, a technology and software solu
 
 ### 4. Capabilities & Services (`src/components/Capabilities.tsx`)
 - Section heading: *"From the first idea to production."*
-- Interactive blueprint view covering:
-  - **A. Custom Software Development:** Business management systems, enterprise apps, internal dashboards, custom web platforms.
-  - **B. Artificial Intelligence & Automation:** Context-aware voice agents, OCR/document pipelines, predictive data intelligence.
-  - **C. Existing System Enhancement:** Bug fixes, latency reduction, API integrations, database optimization, legacy modernization.
-  - **D. Deployment & Infrastructure:** Cloud hosting, containerization, CI/CD pipelines, 24/7 monitoring.
-  - **E. Private & Government Projects:** Institutional platforms, administrative records, citizen software.
+- Interactive blueprint view and quick offerings selector covering:
+  - **A. Custom Software & Management Systems:** Tailored software, ERP / CRM solutions, operational dashboards, workflow engines.
+  - **B. AI Automation, Voice Agents & Receptionists:** Real-time conversational voice agents, automated virtual receptionists, customer triage bots.
+  - **C. Support & Enhancements for Existing Solutions:** Dedicated engineering support, bug fixes, latency optimization, API integrations, and legacy modernization.
+  - **D. High-Performance Websites & Web Platforms:** Fast corporate websites, SaaS frontends, mobile-first design, Core Web Vitals optimization.
+  - **E. Workflow & Email Automation:** End-to-end multi-step workflow engines, automated email sequences, smart inbox triage, and cloud infrastructure.
 - Dedicated **Engagement Spectrum** banner outlining open partnership models.
 
 ### 5. Enterprise Systems Experience (`src/components/Experience.tsx`)

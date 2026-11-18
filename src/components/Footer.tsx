@@ -55,9 +55,9 @@ export const Footer: React.FC<FooterProps> = ({ onNavigate }) => {
             </p>
 
             <p className="text-sm text-gray-400 leading-relaxed max-w-sm">
-              UpLoom builds intelligent software solutions that solve real-world problems.
-              We operate across software engineering, artificial intelligence, automation,
-              data systems and modern digital infrastructure.
+              UpLoom builds intelligent software solutions that solve real-world problems — from custom software,
+              management systems, and modern websites to AI voice agents, automated receptionists, workflow automation,
+              and dedicated engineering support for existing solutions.
             </p>
 
             {/* Small tasteful brand weaving ornament */}

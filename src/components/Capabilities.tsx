@@ -8,6 +8,12 @@ import {
   Wrench,
   Server,
   ShieldCheck,
+  Globe,
+  Workflow,
+  Headphones,
+  Mail,
+  PhoneCall,
+  Layers,
   CheckCircle2,
   ArrowRight,
   Sparkles,
@@ -19,7 +25,22 @@ const iconMap: Record<string, React.ElementType> = {
   Wrench,
   Server,
   ShieldCheck,
+  Globe,
+  Workflow,
+  Headphones,
 };
+
+const quickOfferings = [
+  { label: 'Custom Software', icon: Code2, targetId: 'custom-software' },
+  { label: 'Management Systems', icon: Layers, targetId: 'custom-software' },
+  { label: 'AI Automation', icon: Cpu, targetId: 'ai-automation' },
+  { label: 'Voice Agents', icon: Headphones, targetId: 'ai-automation' },
+  { label: 'Automated Receptionists', icon: PhoneCall, targetId: 'ai-automation' },
+  { label: 'Modern Websites', icon: Globe, targetId: 'websites-platforms' },
+  { label: 'Workflows & Logic', icon: Workflow, targetId: 'workflows-email' },
+  { label: 'Email Automation', icon: Mail, targetId: 'workflows-email' },
+  { label: 'Support for Existing Solutions', icon: Wrench, targetId: 'system-enhancement' },
+];
 
 export const Capabilities: React.FC = () => {
   const [selectedId, setSelectedId] = useState(capabilities[0].id);
@@ -38,7 +59,7 @@ export const Capabilities: React.FC = () => {
     <section id="capabilities" className="py-24 sm:py-32 bg-[#FAFBFC] relative border-t border-gray-100">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         {/* Section Header */}
-        <div className="max-w-3xl mb-16 sm:mb-20">
+        <div className="max-w-3xl mb-12 sm:mb-16">
           <div className="inline-flex items-center gap-2 font-mono text-xs font-semibold uppercase tracking-wider text-uploom-700 bg-uploom-50 px-3 py-1 rounded-full mb-4">
             <span>Capabilities & Services</span>
           </div>
@@ -50,10 +71,44 @@ export const Capabilities: React.FC = () => {
           />
 
           <p className="text-base sm:text-lg text-gray-600 leading-relaxed text-pretty">
-            UpLoom engineers modern digital infrastructure across the complete software lifecycle.
-            Whether you need a full enterprise platform designed from scratch or deep technical
-            modernization of legacy services, our engineering disciplines deliver robust execution.
+            UpLoom delivers end-to-end engineering across software, artificial intelligence, and automated operations.
+            Whether you need custom software, a management system, conversational voice agents, an automated receptionist,
+            a high-performance website, or dedicated support for an existing solution — we deliver production-ready systems.
           </p>
+        </div>
+
+        {/* Quick Offerings Navigation Bar */}
+        <div className="mb-14">
+          <div className="flex items-center gap-2 mb-3">
+            <span className="font-mono text-xs uppercase tracking-wider text-gray-500 font-semibold">
+              Core Offerings
+            </span>
+            <span className="text-gray-300">|</span>
+            <span className="text-xs text-gray-500">
+              Select any service to explore engineering details:
+            </span>
+          </div>
+          <div className="flex flex-wrap gap-2.5">
+            {quickOfferings.map((offering, idx) => {
+              const Icon = offering.icon;
+              const isActive = selectedId === offering.targetId;
+              return (
+                <button
+                  key={idx}
+                  type="button"
+                  onClick={() => setSelectedId(offering.targetId)}
+                  className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold transition-all duration-200 cursor-pointer border ${
+                    isActive
+                      ? 'bg-gray-950 text-white border-gray-950 shadow-sm'
+                      : 'bg-white text-gray-700 border-gray-200/90 hover:border-uploom-400 hover:text-uploom-700'
+                  }`}
+                >
+                  <Icon className={`w-3.5 h-3.5 ${isActive ? 'text-uploom-400' : 'text-gray-500'}`} />
+                  <span>{offering.label}</span>
+                </button>
+              );
+            })}
+          </div>
         </div>
 
         {/* Creative Split Editorial / Blueprint Layout */}
@@ -207,11 +262,12 @@ export const Capabilities: React.FC = () => {
                 Engagement Spectrum
               </span>
               <h3 className="text-2xl sm:text-3xl font-bold text-white mt-2 mb-3">
-                We work across private and government sectors.
+                Built for businesses, startups, and institutions.
               </h3>
               <p className="text-sm sm:text-base text-gray-300 leading-relaxed">
-                UpLoom welcomes engagements at any stage of the technology lifecycle — from early-stage
-                greenfield product builds to enterprise support and high-security public sector systems.
+                UpLoom welcomes engagements across every operational phase — whether you are building new custom software
+                from scratch, seeking AI automation and voice agents, needing an automated receptionist, deploying a high-speed website,
+                or looking for dependable engineering support to fix and improve existing systems.
               </p>
             </div>
 

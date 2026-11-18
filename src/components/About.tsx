@@ -48,21 +48,22 @@ export const About: React.FC = () => {
             {/* Scroll-triggered Typing Text with Iridescent Gradient Cursor */}
             <div className="p-4 rounded-2xl bg-[#FAFAFB] border border-gray-200/70 mb-4">
               <TypewriterText
-                text="UpLoom is a technology-focused company building intelligent digital solutions for businesses, organizations and emerging ideas."
+                text="UpLoom is a technology-focused engineering studio building intelligent digital solutions, automation engines, and bespoke software for businesses and organizations."
                 className="font-medium text-gray-900 block"
-                speedMs={18}
+                speedMs={16}
                 delayMs={250}
               />
             </div>
 
             <p>
-              We bring together software engineering, artificial intelligence, automation and modern
-              infrastructure to transform complex requirements into reliable, scalable products.
+              We engineer full-cycle technology across <strong>custom software</strong>, operational <strong>management systems</strong>,
+              modern <strong>websites</strong>, and <strong>workflow & email automation</strong> pipelines. In parallel, we build and deploy
+              applied AI systems — including natural <strong>conversational voice agents</strong> and <strong>automated virtual receptionists</strong> that
+              streamline customer interactions 24/7.
             </p>
             <p>
-              From developing a solution from the ground up to improving existing systems and
-              deploying production-ready applications, our focus remains the same: delivering
-              technology that creates measurable value.
+              Beyond greenfield builds, we actively partner with organizations to <strong>provide hands-on engineering support for existing solutions</strong>:
+              troubleshooting defects, accelerating system throughput, refactoring databases, and modernizing legacy codebases into resilient production assets.
             </p>
           </div>
         </div>

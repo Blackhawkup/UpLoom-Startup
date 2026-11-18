@@ -20,11 +20,16 @@ export const Contact: React.FC = () => {
 
   const projectTypes = [
     'Custom Software Development',
-    'AI & Automation Systems',
-    'Existing System Enhancement',
-    'Deployment & Infrastructure',
+    'Management System (ERP / CRM / Dashboard)',
+    'AI Automation & Intelligent Pipelines',
+    'Voice Agents & Telephony',
+    'Automated Receptionists & Booking',
+    'Modern Website & Web Application',
+    'Workflow & Process Automation',
+    'Email Automation System',
+    'Support & Fixes for Existing Solutions',
     'Private or Government Project',
-    'Technical Advisory / Other',
+    'Other Technical Requirement',
   ];
 
   const budgetRanges = [
@@ -134,8 +139,9 @@ export const Contact: React.FC = () => {
             />
 
             <p className="text-base sm:text-lg text-gray-600 leading-relaxed mb-10 text-pretty">
-              Whether you're starting with an idea, improving an existing system or looking for
-              a technology partner to deliver a complete solution, we'd like to hear from you.
+              Whether you need custom software, an operational management system, an AI voice agent,
+              an automated receptionist, a high-performance website, automated workflows & email pipelines,
+              or dedicated engineering support to fix and improve an existing solution, we'd like to hear from you.
             </p>
 
             <div className="space-y-6">

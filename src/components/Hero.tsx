@@ -59,9 +59,9 @@ export const Hero: React.FC = () => {
           {/* Supporting Copy with Typewriter Effect */}
           <div className="text-base sm:text-xl lg:text-2xl text-gray-600 font-normal leading-relaxed mb-8 sm:mb-10 max-w-2xl text-pretty min-h-[3.5em]">
             <TypewriterText
-              text="From intelligent automation to enterprise-grade software, UpLoom transforms complex challenges into practical, scalable technology."
-              speedMs={15}
-              delayMs={400}
+              text="From custom software, management systems, and modern websites to AI voice agents, automated receptionists, and workflow automation — UpLoom transforms complex challenges into practical, scalable technology."
+              speedMs={14}
+              delayMs={350}
             />
           </div>
 
@@ -93,33 +93,33 @@ export const Hero: React.FC = () => {
               <div>
                 <div className="flex items-center gap-2 text-xs font-mono uppercase tracking-wider text-gray-500 mb-1">
                   <Code className="w-3.5 h-3.5 text-uploom-600" />
-                  <span>Architecture</span>
+                  <span>Custom Engineering</span>
                 </div>
-                <p className="text-sm font-semibold text-gray-900">Custom Software & APIs</p>
+                <p className="text-sm font-semibold text-gray-900">Software & Management Systems</p>
               </div>
 
               <div>
                 <div className="flex items-center gap-2 text-xs font-mono uppercase tracking-wider text-gray-500 mb-1">
                   <Sparkles className="w-3.5 h-3.5 text-uploom-600" />
-                  <span>Intelligence</span>
+                  <span>Voice & AI</span>
                 </div>
-                <p className="text-sm font-semibold text-gray-900">AI Agents & Automation</p>
+                <p className="text-sm font-semibold text-gray-900">Voice Agents & Receptionists</p>
               </div>
 
               <div>
                 <div className="flex items-center gap-2 text-xs font-mono uppercase tracking-wider text-gray-500 mb-1">
                   <span className="w-2 h-2 rounded-full bg-uploom-500" />
-                  <span>Reliability</span>
+                  <span>Automation</span>
                 </div>
-                <p className="text-sm font-semibold text-gray-900">Sub-200ms Latency</p>
+                <p className="text-sm font-semibold text-gray-900">Workflows & Email Automation</p>
               </div>
 
               <div>
                 <div className="flex items-center gap-2 text-xs font-mono uppercase tracking-wider text-gray-500 mb-1">
                   <ShieldCheck className="w-3.5 h-3.5 text-uploom-600" />
-                  <span>Scope</span>
+                  <span>Web & Support</span>
                 </div>
-                <p className="text-sm font-semibold text-gray-900">Private & Public Scale</p>
+                <p className="text-sm font-semibold text-gray-900">Modern Websites & System Support</p>
               </div>
             </div>
           </GlideTile>
