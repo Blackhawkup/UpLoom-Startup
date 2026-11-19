@@ -76,7 +76,7 @@ Production-ready digital presence for **UpLoom**, a technology and software solu
 ### 7. Conversion-Focused Contact (`src/components/Contact.tsx`)
 - Heading: *"Have a problem worth solving?"*
 - Verified Corporate Details:
-  - **Email:** `work@uploom.co.in`
+  - **Email:** `official@uploom.co.in`
   - **Phone:** `+91 9582608000`
   - **Office:** 46 SF, The White House, Sector 57, Gurugram, Haryana 122003, India
 - Form validation: Client-side validation, error feedback, mailto dispatch fallback, and 1-click clipboard inquiry copy.
@@ -118,4 +118,4 @@ npm run preview
 
 ## 🌐 Server-Side Form Integration Note
 
-The contact form currently formats all inquiry fields and triggers a client-side `mailto:` dispatch to `work@uploom.co.in` with a 1-click clipboard fallback. When deploying to production with a backend or serverless provider, point the `onSubmit` handler in `src/components/Contact.tsx` to your preferred webhook or API (e.g. Resend, Cloudflare Workers, or FastAPI endpoint).
+The contact form currently formats all inquiry fields and triggers a client-side `mailto:` dispatch to `official@uploom.co.in` with a 1-click clipboard fallback. When deploying to production with a backend or serverless provider, point the `onSubmit` handler in `src/components/Contact.tsx` to your preferred webhook or API (e.g. Resend, Cloudflare Workers, or FastAPI endpoint).

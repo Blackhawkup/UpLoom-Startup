@@ -84,7 +84,7 @@ export const PrivacyPolicy: React.FC<LegalPageProps> = ({ onBack }) => {
             </h2>
             <p>
               Inquiries initiated through this website are transmitted directly to our engineering
-              and leadership mailbox at <strong>work@uploom.co.in</strong>. They are accessed solely
+              and leadership mailbox at <strong>official@uploom.co.in</strong>. They are accessed solely
               by authorized engineering and business personnel evaluated under strict confidentiality
               standards. We do not sell, rent, monetize, or broker personal information to any third parties.
             </p>
@@ -139,7 +139,7 @@ export const PrivacyPolicy: React.FC<LegalPageProps> = ({ onBack }) => {
             </p>
             <div className="p-4 rounded-xl bg-gray-50 border border-gray-200 font-mono text-xs sm:text-sm text-gray-800 space-y-1">
               <p className="font-bold text-gray-950">UpLoom — Data Governance</p>
-              <p>Email: work@uploom.co.in</p>
+              <p>Email: official@uploom.co.in</p>
               <p>Phone: +91 9582608000</p>
               <p>Address: 46 SF, The White House, Sector 57, Gurugram, Haryana 122003, India</p>
             </div>

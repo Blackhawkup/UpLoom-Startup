@@ -30,6 +30,9 @@ scripts/
 dom_dump.html
 .env
 .env.*
-*.png
-!public/*.png
-!Assets/*.png
+# Loose root screenshots / captures
+/*.png
+/*.jpg
+/*.jpeg
+!public/**
+!Assets/**

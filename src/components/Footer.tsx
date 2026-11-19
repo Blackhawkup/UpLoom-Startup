@@ -143,10 +143,10 @@ export const Footer: React.FC<FooterProps> = ({ onNavigate }) => {
               <div className="flex items-start gap-3">
                 <Mail className="w-4 h-4 text-uploom-400 shrink-0 mt-0.5" />
                 <a
-                  href="mailto:work@uploom.co.in"
+                  href="mailto:official@uploom.co.in"
                   className="hover:text-uploom-400 transition-colors font-medium"
                 >
-                  work@uploom.co.in
+                  official@uploom.co.in
                 </a>
               </div>
               <div className="flex items-start gap-3">

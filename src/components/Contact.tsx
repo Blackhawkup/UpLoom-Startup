@@ -89,12 +89,12 @@ export const Contact: React.FC = () => {
         `Best regards,\n${formData.name}`
     );
 
-    return `mailto:work@uploom.co.in?subject=${subject}&body=${body}`;
+    return `mailto:official@uploom.co.in?subject=${subject}&body=${body}`;
   };
 
   const getFormattedEmailText = () => {
     return (
-      `To: work@uploom.co.in\n` +
+      `To: official@uploom.co.in\n` +
       `Subject: [UpLoom Project Inquiry] ${formData.projectType} — ${formData.name}\n\n` +
       `Name: ${formData.name}\n` +
       `Email: ${formData.email}\n` +
@@ -156,10 +156,10 @@ export const Contact: React.FC = () => {
                       Direct Email
                     </span>
                     <a
-                      href="mailto:work@uploom.co.in"
+                      href="mailto:official@uploom.co.in"
                       className="text-base font-semibold text-gray-950 hover:text-uploom-700 transition-colors"
                     >
-                      work@uploom.co.in
+                      official@uploom.co.in
                     </a>
                     <p className="text-xs text-gray-500 mt-0.5">
                       Guaranteed response within 24 business hours.
@@ -233,7 +233,7 @@ export const Contact: React.FC = () => {
                     <p className="text-sm text-gray-600 max-w-md mx-auto mb-6 leading-relaxed">
                       Your email client should have opened automatically with your inquiry pre-filled.
                       If it didn't, you can copy the inquiry details below and send directly to{' '}
-                      <span className="font-semibold text-gray-900">work@uploom.co.in</span>.
+                      <span className="font-semibold text-gray-900">official@uploom.co.in</span>.
                     </p>
 
                     <div className="p-4 rounded-xl bg-white border border-gray-200 text-left font-mono text-xs text-gray-700 mb-6 max-h-48 overflow-y-auto whitespace-pre-wrap">
@@ -387,7 +387,7 @@ export const Contact: React.FC = () => {
                         <Send className="w-4 h-4" />
                       </button>
                       <p className="text-[11px] text-gray-500 text-center mt-3 font-mono">
-                        Submitting initiates a secure direct email dispatch to work@uploom.co.in. No spam, ever.
+                        Submitting initiates a secure direct email dispatch to official@uploom.co.in. No spam, ever.
                       </p>
                     </div>
                   </form>
