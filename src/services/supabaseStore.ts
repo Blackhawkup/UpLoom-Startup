@@ -144,7 +144,39 @@ async function callAdminEdgeFunction<T>(
 }
 
 const PAGE_SIZE = 1000;
-const MAX_PAGES = 10; // Safely loads up to 10,000 leads (well above 20 employees x 100 leads = 2,000)
+const MAX_PAGES = 10; // Safely loads up to 10,000 rows (well above 20 employees x 100 leads = 2,000)
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function isValidUuid(id: string): boolean {
+  return UUID_RE.test(id.trim());
+}
+
+async function fetchAllEmployees(): Promise<DbProfileRow[]> {
+  const client = requireClient();
+  const rows: DbProfileRow[] = [];
+
+  for (let page = 0; page < MAX_PAGES; page++) {
+    const from = page * PAGE_SIZE;
+    const to = from + PAGE_SIZE - 1;
+    const { data, error } = await client
+      .from('profiles')
+      .select('*')
+      .eq('role', 'employee')
+      .order('created_at', { ascending: false })
+      .range(from, to);
+
+    if (error) {
+      throw new Error(`Failed to load employees: ${error.message}`);
+    }
+    if (!data) {
+      throw new Error('Failed to load employees: empty response.');
+    }
+    rows.push(...(data as DbProfileRow[]));
+    if (data.length < PAGE_SIZE) break;
+  }
+
+  return rows;
+}
 
 async function fetchAllLeads(employeeId?: string): Promise<DbLeadRow[]> {
   const client = requireClient();
@@ -164,7 +196,12 @@ async function fetchAllLeads(employeeId?: string): Promise<DbLeadRow[]> {
     }
 
     const { data, error } = await query;
-    if (error || !data) break;
+    if (error) {
+      throw new Error(`Failed to load leads: ${error.message}`);
+    }
+    if (!data) {
+      throw new Error('Failed to load leads: empty response.');
+    }
     rows.push(...(data as DbLeadRow[]));
     if (data.length < PAGE_SIZE) break;
   }
@@ -184,7 +221,10 @@ export async function sbFetchStoreForUser(userId: string): Promise<{
     .eq('id', userId)
     .maybeSingle();
 
-  if (myErr || !myProfile) return null;
+  if (myErr) {
+    throw new Error(`Failed to load profile: ${myErr.message}`);
+  }
+  if (!myProfile) return null;
   const row = myProfile as DbProfileRow;
   if (row.deleted_at) {
     await client.auth.signOut();
@@ -198,15 +238,7 @@ export async function sbFetchStoreForUser(userId: string): Promise<{
   };
 
   if (row.role === 'admin') {
-    const [{ data: empRows }, leadRows] = await Promise.all([
-      client
-        .from('profiles')
-        .select('*')
-        .eq('role', 'employee')
-        .order('created_at', { ascending: false })
-        .range(0, PAGE_SIZE - 1),
-      fetchAllLeads(),
-    ]);
+    const [empRows, leadRows] = await Promise.all([fetchAllEmployees(), fetchAllLeads()]);
 
     return {
       session,
@@ -219,7 +251,7 @@ export async function sbFetchStoreForUser(userId: string): Promise<{
           role: 'admin',
           fullName: row.full_name || 'Admin',
         },
-        employees: ((empRows || []) as DbProfileRow[]).map(mapProfile),
+        employees: empRows.map(mapProfile),
         leads: leadRows.map(mapLead),
       },
     };
@@ -275,7 +307,15 @@ export async function sbSignIn(
     return { ok: false, error: error?.message || 'Invalid email or password.' };
   }
 
-  const loaded = await sbFetchStoreForUser(data.user.id);
+  let loaded: { session: SessionUser; store: EmployeeStoreData } | null;
+  try {
+    loaded = await sbFetchStoreForUser(data.user.id);
+  } catch (err) {
+    return {
+      ok: false,
+      error: (err as Error).message || 'Failed to load portal data. Please retry.',
+    };
+  }
   if (!loaded) {
     await client.auth.signOut();
     return {
@@ -335,6 +375,9 @@ export async function sbArchiveOrRestoreEmployee(
   employeeId: string,
   action: 'archive' | 'restore'
 ): Promise<{ ok: true; store: EmployeeStoreData } | { ok: false; error: string }> {
+  if (!isValidUuid(employeeId)) {
+    return { ok: false, error: 'Invalid employee identifier.' };
+  }
   const res = await callAdminEdgeFunction('PATCH', { employeeId, action });
   if (!res.ok) return res;
 
@@ -351,6 +394,9 @@ export async function sbArchiveOrRestoreEmployee(
 export async function sbPermanentlyDeleteEmployee(
   employeeId: string
 ): Promise<{ ok: true; store: EmployeeStoreData } | { ok: false; error: string }> {
+  if (!isValidUuid(employeeId)) {
+    return { ok: false, error: 'Invalid employee identifier.' };
+  }
   const res = await callAdminEdgeFunction('DELETE', { employeeId });
   if (!res.ok) return res;
 
@@ -548,16 +594,20 @@ export async function sbSubmitDraftLead(
   }
 
   const client = requireClient();
-  const { error } = await client
+  const { data: updated, error } = await client
     .from('leads')
     .update({
       status: 'pending',
       submitted_at: new Date().toISOString(),
       rejection_reason: '',
     })
-    .eq('id', lead.id);
+    .eq('id', lead.id)
+    .eq('employee_id', employeeId)
+    .neq('status', 'approved')
+    .select('id')
+    .single();
 
-  if (error) return { ok: false, error: error.message };
+  if (error || !updated) return { ok: false, error: error?.message || 'Lead could not be submitted.' };
   const loaded = await sbFetchStoreForUser(employeeId);
   if (!loaded) return { ok: false, error: 'Failed to reload leads.' };
   return { ok: true, store: loaded.store };
@@ -567,12 +617,17 @@ export async function sbWithdrawLead(
   employeeId: string,
   leadId: string
 ): Promise<{ ok: true; store: EmployeeStoreData } | { ok: false; error: string }> {
+  if (!isValidUuid(leadId)) return { ok: false, error: 'Invalid lead identifier.' };
   const client = requireClient();
-  const { error } = await client
+  const { data: updated, error } = await client
     .from('leads')
     .update({ status: 'draft', submitted_at: null })
-    .eq('id', leadId);
-  if (error) return { ok: false, error: error.message };
+    .eq('id', leadId)
+    .eq('employee_id', employeeId)
+    .eq('status', 'pending')
+    .select('id')
+    .single();
+  if (error || !updated) return { ok: false, error: error?.message || 'Only pending leads can be withdrawn.' };
   const loaded = await sbFetchStoreForUser(employeeId);
   if (!loaded) return { ok: false, error: 'Failed to reload leads.' };
   return { ok: true, store: loaded.store };
@@ -582,9 +637,22 @@ export async function sbDeleteLead(
   employeeId: string,
   leadId: string
 ): Promise<{ ok: true; store: EmployeeStoreData } | { ok: false; error: string }> {
+  if (!isValidUuid(leadId)) return { ok: false, error: 'Invalid lead identifier.' };
   const client = requireClient();
-  const { error } = await client.from('leads').delete().eq('id', leadId);
-  if (error) return { ok: false, error: error.message };
+  const { data: deleted, error } = await client
+    .from('leads')
+    .delete()
+    .eq('id', leadId)
+    .eq('employee_id', employeeId)
+    .neq('status', 'approved')
+    .select('id')
+    .single();
+  if (error || !deleted) {
+    return {
+      ok: false,
+      error: error?.message || 'Lead could not be removed (approved leads are locked).',
+    };
+  }
   const loaded = await sbFetchStoreForUser(employeeId);
   if (!loaded) return { ok: false, error: 'Failed to reload leads.' };
   return { ok: true, store: loaded.store };
@@ -595,6 +663,7 @@ export async function sbApproveLead(
   payoutAmount: number | null,
   payoutNote: string
 ): Promise<{ ok: true; store: EmployeeStoreData } | { ok: false; error: string }> {
+  if (!isValidUuid(leadId)) return { ok: false, error: 'Invalid lead identifier.' };
   const client = requireClient();
   const {
     data: { user },
@@ -611,8 +680,13 @@ export async function sbApproveLead(
     patch.payout_amount = Math.round(payoutAmount);
   }
 
-  const { error } = await client.from('leads').update(patch).eq('id', leadId);
-  if (error) return { ok: false, error: error.message };
+  const { data: updated, error } = await client
+    .from('leads')
+    .update(patch)
+    .eq('id', leadId)
+    .select('id')
+    .single();
+  if (error || !updated) return { ok: false, error: error?.message || 'Lead could not be approved.' };
   const loaded = await sbFetchStoreForUser(user.id);
   if (!loaded) return { ok: false, error: 'Failed to reload leads.' };
   return { ok: true, store: loaded.store };
@@ -622,13 +696,14 @@ export async function sbRejectLead(
   leadId: string,
   reason: string
 ): Promise<{ ok: true; store: EmployeeStoreData } | { ok: false; error: string }> {
+  if (!isValidUuid(leadId)) return { ok: false, error: 'Invalid lead identifier.' };
   const client = requireClient();
   const {
     data: { user },
   } = await client.auth.getUser();
   if (!user) return { ok: false, error: 'Session expired.' };
 
-  const { error } = await client
+  const { data: updated, error } = await client
     .from('leads')
     .update({
       status: 'rejected',
@@ -639,9 +714,11 @@ export async function sbRejectLead(
       payout_paid: false,
       reviewed_at: new Date().toISOString(),
     })
-    .eq('id', leadId);
+    .eq('id', leadId)
+    .select('id')
+    .single();
 
-  if (error) return { ok: false, error: error.message };
+  if (error || !updated) return { ok: false, error: error?.message || 'Lead could not be rejected.' };
   const loaded = await sbFetchStoreForUser(user.id);
   if (!loaded) return { ok: false, error: 'Failed to reload leads.' };
   return { ok: true, store: loaded.store };
@@ -656,6 +733,7 @@ export async function sbUpdateLeadPayout(
     payoutPaid?: boolean;
   }
 ): Promise<{ ok: true; store: EmployeeStoreData } | { ok: false; error: string }> {
+  if (!isValidUuid(leadId)) return { ok: false, error: 'Invalid lead identifier.' };
   const client = requireClient();
   const {
     data: { user },
@@ -672,8 +750,14 @@ export async function sbUpdateLeadPayout(
   if (payload.paymentReceived !== undefined) patch.payment_received = payload.paymentReceived;
   if (payload.payoutPaid !== undefined) patch.payout_paid = payload.payoutPaid;
 
-  const { error } = await client.from('leads').update(patch).eq('id', leadId);
-  if (error) return { ok: false, error: error.message };
+  const { data: updated, error } = await client
+    .from('leads')
+    .update(patch)
+    .eq('id', leadId)
+    .eq('status', 'approved')
+    .select('id')
+    .single();
+  if (error || !updated) return { ok: false, error: error?.message || 'Payout could not be updated.' };
   const loaded = await sbFetchStoreForUser(user.id);
   if (!loaded) return { ok: false, error: 'Failed to reload leads.' };
   return { ok: true, store: loaded.store };

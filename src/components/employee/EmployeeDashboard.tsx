@@ -76,6 +76,7 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
 
   // Confirm delete lead
   const [deleteTarget, setDeleteTarget] = useState<LeadRecord | null>(null);
+  const [leadBusy, setLeadBusy] = useState(false);
 
   // Profile & Password Modal
   const [profileModalOpen, setProfileModalOpen] = useState(false);
@@ -140,73 +141,96 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
   };
 
   const handleSaveLead = async (submitForApproval: boolean) => {
+    if (leadBusy) return;
     setLeadFormError(null);
     setInlineError(null);
-    if (editingLead) {
-      const mode = submitForApproval
-        ? 'submit'
-        : editingLead.status === 'pending'
-        ? 'keep'
-        : 'draft';
-      const res = await sbUpdateLead(employee.id, editingLead.status, editingLead.id, leadForm, mode);
-      if (!res.ok) {
-        setLeadFormError(res.error);
-        return;
-      }
-      onStoreChange(res.store);
-      setLeadModalOpen(false);
-      showToast(
-        submitForApproval
-          ? 'Lead submitted for admin approval.'
+    setLeadBusy(true);
+    try {
+      if (editingLead) {
+        const mode = submitForApproval
+          ? 'submit'
           : editingLead.status === 'pending'
-          ? 'Pending lead updated.'
-          : 'Lead saved as draft.'
-      );
-    } else {
-      const res = await sbCreateLead(employee.id, leadForm, submitForApproval);
-      if (!res.ok) {
-        setLeadFormError(res.error);
-        return;
+          ? 'keep'
+          : 'draft';
+        const res = await sbUpdateLead(employee.id, editingLead.status, editingLead.id, leadForm, mode);
+        if (!res.ok) {
+          setLeadFormError(res.error);
+          return;
+        }
+        onStoreChange(res.store);
+        setLeadModalOpen(false);
+        showToast(
+          submitForApproval
+            ? 'Lead submitted for admin approval.'
+            : editingLead.status === 'pending'
+            ? 'Pending lead updated.'
+            : 'Lead saved as draft.'
+        );
+      } else {
+        const res = await sbCreateLead(employee.id, leadForm, submitForApproval);
+        if (!res.ok) {
+          setLeadFormError(res.error);
+          return;
+        }
+        onStoreChange(res.store);
+        setLeadModalOpen(false);
+        showToast(submitForApproval ? 'Lead submitted for admin approval.' : 'Draft lead saved.');
       }
-      onStoreChange(res.store);
-      setLeadModalOpen(false);
-      showToast(submitForApproval ? 'Lead submitted for admin approval.' : 'Draft lead saved.');
+    } finally {
+      setLeadBusy(false);
     }
   };
 
   const handleSubmitDraft = async (lead: LeadRecord) => {
+    if (leadBusy) return;
     setInlineError(null);
-    const res = await sbSubmitDraftLead(employee.id, lead);
-    if (!res.ok) {
-      openEditLeadModal(lead);
-      setLeadFormError(res.error);
-      return;
+    setLeadBusy(true);
+    try {
+      const res = await sbSubmitDraftLead(employee.id, lead);
+      if (!res.ok) {
+        openEditLeadModal(lead);
+        setLeadFormError(res.error);
+        return;
+      }
+      onStoreChange(res.store);
+      showToast('Lead submitted for admin approval.');
+    } finally {
+      setLeadBusy(false);
     }
-    onStoreChange(res.store);
-    showToast('Lead submitted for admin approval.');
   };
 
   const handleWithdraw = async (lead: LeadRecord) => {
-    const res = await sbWithdrawLead(employee.id, lead.id);
-    if (!res.ok) {
-      showToast(res.error);
-      return;
+    if (leadBusy) return;
+    setLeadBusy(true);
+    try {
+      const res = await sbWithdrawLead(employee.id, lead.id);
+      if (!res.ok) {
+        showToast(res.error);
+        return;
+      }
+      onStoreChange(res.store);
+      showToast('Lead moved back to drafts.');
+    } finally {
+      setLeadBusy(false);
     }
-    onStoreChange(res.store);
-    showToast('Lead moved back to drafts.');
   };
 
   const handleConfirmDelete = async () => {
-    if (!deleteTarget) return;
-    const res = await sbDeleteLead(employee.id, deleteTarget.id);
-    if (!res.ok) {
-      showToast(res.error);
+    if (!deleteTarget || leadBusy) return;
+    setLeadBusy(true);
+    try {
+      const res = await sbDeleteLead(employee.id, deleteTarget.id);
+      if (!res.ok) {
+        showToast(res.error);
+        setDeleteTarget(null);
+        return;
+      }
+      onStoreChange(res.store);
       setDeleteTarget(null);
-      return;
+      showToast('Lead removed.');
+    } finally {
+      setLeadBusy(false);
     }
-    onStoreChange(res.store);
-    setDeleteTarget(null);
-    showToast('Lead removed.');
   };
 
   const openProfileModal = () => {
@@ -875,6 +899,7 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
         open={Boolean(deleteTarget)}
         title="Remove Lead"
         tone="danger"
+        busy={leadBusy}
         description={
           deleteTarget
             ? `Remove "${deleteTarget.clientName || deleteTarget.companyName || 'Untitled Lead'}" from your list? This cannot be undone.`

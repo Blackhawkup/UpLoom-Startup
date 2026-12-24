@@ -2,6 +2,11 @@ import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "jsr:@supabase/supabase-js@2";
 
 const RETENTION_DAYS = 90;
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function isValidUuid(id: string): boolean {
+  return UUID_RE.test(id);
+}
 
 function getCorsHeaders(req: Request): Record<string, string> {
   const origin = req.headers.get("origin") || "";
@@ -81,6 +86,21 @@ Deno.serve(async (req: Request) => {
         const rows = (expired || []) as Array<{ employee_id: string }>;
         const purgedIds: string[] = [];
         for (const row of rows) {
+          if (!isValidUuid(row.employee_id)) continue;
+          const { data: verify } = await adminClient
+            .from("profiles")
+            .select("id, role, deleted_at, purge_at")
+            .eq("id", row.employee_id)
+            .maybeSingle();
+          if (!verify || verify.role !== "employee" || !verify.deleted_at || !verify.purge_at) {
+            continue;
+          }
+          const deletedMs = new Date(verify.deleted_at).getTime();
+          const purgeMs = new Date(verify.purge_at).getTime();
+          const minRetentionMs = 89 * 24 * 60 * 60 * 1000;
+          if (purgeMs > Date.now() || purgeMs - deletedMs < minRetentionMs) {
+            continue;
+          }
           const { error: delErr } = await adminClient.auth.admin.deleteUser(row.employee_id);
           if (!delErr) purgedIds.push(row.employee_id);
         }
@@ -140,13 +160,13 @@ Deno.serve(async (req: Request) => {
       const employeeId = String(body.employeeId || "").trim();
       const action = String(body.action || "");
 
-      if (!employeeId || (action !== "archive" && action !== "restore")) {
-        return jsonResponse(req, 400, { error: "employeeId and action (archive|restore) required." });
+      if (!isValidUuid(employeeId) || (action !== "archive" && action !== "restore")) {
+        return jsonResponse(req, 400, { error: "Valid employeeId UUID and action (archive|restore) required." });
       }
 
       const { data: target } = await adminClient
         .from("profiles")
-        .select("id, role")
+        .select("id, role, deleted_at, purge_at")
         .eq("id", employeeId)
         .maybeSingle();
 
@@ -173,32 +193,41 @@ Deno.serve(async (req: Request) => {
         return jsonResponse(req, 500, { error: "Failed to update employee status." });
       }
 
-      // Immediately block/unblock Auth login & revoke sessions on archive
+      // Immediately block/unblock Auth login & revoke sessions on archive; rollback profile on failure
       const { error: banErr } = await adminClient.auth.admin.updateUserById(employeeId, {
         ban_duration: action === "archive" ? "876000h" : "none",
       });
       if (banErr) {
-        return jsonResponse(req, 500, { error: "Profile updated, but failed to update auth lock." });
+        await adminClient
+          .from("profiles")
+          .update({ deleted_at: target.deleted_at, purge_at: target.purge_at })
+          .eq("id", employeeId);
+        return jsonResponse(req, 500, { error: "Failed to update auth lock; profile change was rolled back." });
       }
 
       return jsonResponse(req, 200, { employee: updated });
     }
 
-    // DELETE: Permanently delete employee (cascades profile + leads)
+    // DELETE: Two-step permanent delete — employee MUST already be archived (deleted_at IS NOT NULL)
     if (req.method === "DELETE") {
       const employeeId = String(body.employeeId || "").trim();
-      if (!employeeId) {
-        return jsonResponse(req, 400, { error: "employeeId is required." });
+      if (!isValidUuid(employeeId)) {
+        return jsonResponse(req, 400, { error: "Valid employeeId UUID is required." });
       }
 
       const { data: target } = await adminClient
         .from("profiles")
-        .select("id, role")
+        .select("id, role, deleted_at")
         .eq("id", employeeId)
         .maybeSingle();
 
       if (!target || target.role !== "employee") {
         return jsonResponse(req, 404, { error: "Employee not found." });
+      }
+      if (!target.deleted_at) {
+        return jsonResponse(req, 409, {
+          error: "Archive the employee first before permanently deleting their record.",
+        });
       }
 
       const { error: delErr } = await adminClient.auth.admin.deleteUser(employeeId);

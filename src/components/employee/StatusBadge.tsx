@@ -141,6 +141,7 @@ interface ConfirmDialogProps {
   description: string;
   confirmLabel: string;
   tone?: 'danger' | 'warning';
+  busy?: boolean;
   onConfirm: () => void;
   onCancel: () => void;
 }
@@ -151,11 +152,17 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
   description,
   confirmLabel,
   tone = 'danger',
+  busy = false,
   onConfirm,
   onCancel,
 }) => {
   return (
-    <PortalModal open={open} onClose={onCancel} title={title} maxWidthClass="max-w-md">
+    <PortalModal
+      open={open}
+      onClose={busy ? () => {} : onCancel}
+      title={title}
+      maxWidthClass="max-w-md"
+    >
       <div className="space-y-5">
         <div
           className={`flex items-start gap-3 p-3.5 rounded-xl border text-sm leading-relaxed ${
@@ -174,21 +181,23 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
         <div className="flex items-center justify-end gap-2.5">
           <button
             type="button"
+            disabled={busy}
             onClick={onCancel}
-            className="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-200 hover:bg-gray-50 rounded-xl transition-colors"
+            className="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-200 hover:bg-gray-50 disabled:opacity-50 rounded-xl transition-colors"
           >
             Cancel
           </button>
           <button
             type="button"
+            disabled={busy}
             onClick={onConfirm}
-            className={`px-4 py-2 text-sm font-semibold text-white rounded-xl transition-colors ${
+            className={`px-4 py-2 text-sm font-semibold text-white disabled:opacity-60 rounded-xl transition-colors ${
               tone === 'danger'
                 ? 'bg-rose-600 hover:bg-rose-500'
                 : 'bg-amber-600 hover:bg-amber-500'
             }`}
           >
-            {confirmLabel}
+            {busy ? 'Working...' : confirmLabel}
           </button>
         </div>
       </div>

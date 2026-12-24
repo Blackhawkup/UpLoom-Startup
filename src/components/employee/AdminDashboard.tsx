@@ -106,6 +106,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   // Confirm dialogs
   const [removeEmpTarget, setRemoveEmpTarget] = useState<EmployeeRecord | null>(null);
   const [purgeEmpTarget, setPurgeEmpTarget] = useState<EmployeeRecord | null>(null);
+  const [actionBusy, setActionBusy] = useState(false);
 
   const showToast = (msg: string) => {
     setToast(msg);
@@ -256,7 +257,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
   const handleSavePayout = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!payoutModalLead) return;
+    if (!payoutModalLead || actionBusy) return;
     setPayoutError(null);
 
     const trimmed = payoutInput.trim();
@@ -270,89 +271,115 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       parsedAmount = Math.round(num);
     }
 
-    if (payoutModalMode === 'approve') {
-      const res = await sbApproveLead(payoutModalLead.id, parsedAmount, payoutNoteInput);
-      if (!res.ok) {
-        setPayoutError(res.error);
-        return;
+    setActionBusy(true);
+    try {
+      if (payoutModalMode === 'approve') {
+        const res = await sbApproveLead(payoutModalLead.id, parsedAmount, payoutNoteInput);
+        if (!res.ok) {
+          setPayoutError(res.error);
+          return;
+        }
+        onStoreChange(res.store);
+        showToast(
+          parsedAmount !== null
+            ? `Lead approved with ${formatINR(parsedAmount)} payout set.`
+            : 'Lead approved. You can set the payout amount anytime.'
+        );
+      } else {
+        const res = await sbUpdateLeadPayout(payoutModalLead.id, {
+          payoutAmount: parsedAmount,
+          payoutNote: payoutNoteInput,
+          paymentReceived: payoutPaymentReceived,
+          payoutPaid: payoutPaid,
+        });
+        if (!res.ok) {
+          setPayoutError(res.error);
+          return;
+        }
+        onStoreChange(res.store);
+        showToast('Payout details updated.');
       }
-      onStoreChange(res.store);
-      showToast(
-        parsedAmount !== null
-          ? `Lead approved with ${formatINR(parsedAmount)} payout set.`
-          : 'Lead approved. You can set the payout amount anytime.'
-      );
-    } else {
-      const res = await sbUpdateLeadPayout(payoutModalLead.id, {
-        payoutAmount: parsedAmount,
-        payoutNote: payoutNoteInput,
-        paymentReceived: payoutPaymentReceived,
-        payoutPaid: payoutPaid,
-      });
-      if (!res.ok) {
-        setPayoutError(res.error);
-        return;
-      }
-      onStoreChange(res.store);
-      showToast('Payout details updated.');
+      setPayoutModalLead(null);
+    } finally {
+      setActionBusy(false);
     }
-    setPayoutModalLead(null);
   };
 
   const handleConfirmReject = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!rejectModalLead) return;
-    const res = await sbRejectLead(rejectModalLead.id, rejectReason);
-    if (!res.ok) {
-      showToast(res.error);
-      return;
+    if (!rejectModalLead || actionBusy) return;
+    setActionBusy(true);
+    try {
+      const res = await sbRejectLead(rejectModalLead.id, rejectReason);
+      if (!res.ok) {
+        showToast(res.error);
+        return;
+      }
+      onStoreChange(res.store);
+      setRejectModalLead(null);
+      setRejectReason('');
+      showToast('Lead marked as rejected.');
+    } finally {
+      setActionBusy(false);
     }
-    onStoreChange(res.store);
-    setRejectModalLead(null);
-    setRejectReason('');
-    showToast('Lead marked as rejected.');
   };
 
   const handleRemoveEmployee = async () => {
-    if (!removeEmpTarget) return;
-    const res = await sbArchiveOrRestoreEmployee(removeEmpTarget.id, 'archive');
-    if (!res.ok) {
-      showToast(res.error);
+    if (!removeEmpTarget || actionBusy) return;
+    setActionBusy(true);
+    try {
+      const res = await sbArchiveOrRestoreEmployee(removeEmpTarget.id, 'archive');
+      if (!res.ok) {
+        showToast(res.error);
+        setRemoveEmpTarget(null);
+        return;
+      }
+      onStoreChange(res.store);
+      if (selectedEmployeeId === removeEmpTarget.id) {
+        setSelectedEmployeeId(null);
+      }
+      showToast(`${removeEmpTarget.fullName || removeEmpTarget.email} archived for ${RETENTION_DAYS} days.`);
       setRemoveEmpTarget(null);
-      return;
+    } finally {
+      setActionBusy(false);
     }
-    onStoreChange(res.store);
-    if (selectedEmployeeId === removeEmpTarget.id) {
-      setSelectedEmployeeId(null);
-    }
-    showToast(`${removeEmpTarget.fullName || removeEmpTarget.email} archived for ${RETENTION_DAYS} days.`);
-    setRemoveEmpTarget(null);
   };
 
   const handleRestoreEmployee = async (emp: EmployeeRecord) => {
-    const res = await sbArchiveOrRestoreEmployee(emp.id, 'restore');
-    if (!res.ok) {
-      showToast(res.error);
-      return;
+    if (actionBusy) return;
+    setActionBusy(true);
+    try {
+      const res = await sbArchiveOrRestoreEmployee(emp.id, 'restore');
+      if (!res.ok) {
+        showToast(res.error);
+        return;
+      }
+      onStoreChange(res.store);
+      showToast(`${emp.fullName || emp.email} has been restored.`);
+    } finally {
+      setActionBusy(false);
     }
-    onStoreChange(res.store);
-    showToast(`${emp.fullName || emp.email} has been restored.`);
   };
 
   const handlePurgeEmployee = async () => {
-    if (!purgeEmpTarget) return;
-    const res = await sbPermanentlyDeleteEmployee(purgeEmpTarget.id);
-    if (!res.ok) {
-      showToast(res.error);
+    if (!purgeEmpTarget || actionBusy) return;
+    setActionBusy(true);
+    try {
+      const res = await sbPermanentlyDeleteEmployee(purgeEmpTarget.id);
+      if (!res.ok) {
+        showToast(res.error);
+        setPurgeEmpTarget(null);
+        return;
+      }
+      onStoreChange(res.store);
+      if (selectedEmployeeId === purgeEmpTarget.id) {
+        setSelectedEmployeeId(null);
+      }
+      showToast(`Permanently removed ${purgeEmpTarget.fullName || purgeEmpTarget.email}.`);
       setPurgeEmpTarget(null);
-      return;
+    } finally {
+      setActionBusy(false);
     }
-    onStoreChange(res.store);
-    if (selectedEmployeeId === purgeEmpTarget.id) {
-      setSelectedEmployeeId(null);
-    }
-    showToast(`Permanently removed ${purgeEmpTarget.fullName || purgeEmpTarget.email}.`);
-    setPurgeEmpTarget(null);
   };
 
   const openPendingQueue = () => {
@@ -1596,6 +1623,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         open={Boolean(removeEmpTarget)}
         title="Remove Employee"
         tone="warning"
+        busy={actionBusy}
         description={
           removeEmpTarget
             ? `Remove ${removeEmpTarget.fullName || removeEmpTarget.email} from active employees? They will be signed out immediately, and all of their data and leads will remain stored for ${RETENTION_DAYS} days before being permanently deleted. You can restore them anytime during those ${RETENTION_DAYS} days.`
@@ -1611,6 +1639,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         open={Boolean(purgeEmpTarget)}
         title="Permanently Delete Employee & Leads"
         tone="danger"
+        busy={actionBusy}
         description={
           purgeEmpTarget
             ? `This will immediately and permanently delete ${purgeEmpTarget.fullName || purgeEmpTarget.email} along with all of their submitted leads. This action cannot be undone.`

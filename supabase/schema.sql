@@ -240,6 +240,25 @@ create policy "leads_delete_authenticated"
     )
   );
 
+-- Prevent accidental deletion of admin profile rows at the database layer
+create or replace function public.prevent_admin_profile_delete()
+returns trigger
+language plpgsql
+set search_path = public
+as $$
+begin
+  if old.role = 'admin' then
+    raise exception 'Forbidden: admin profile rows cannot be deleted directly';
+  end if;
+  return old;
+end;
+$$;
+
+drop trigger if exists trg_prevent_admin_profile_delete on public.profiles;
+create trigger trg_prevent_admin_profile_delete
+  before delete on public.profiles
+  for each row execute function public.prevent_admin_profile_delete();
+
 -- 6. Automatic 90-day permanent purge function (called by Edge Function / service_role only)
 create or replace function public.get_expired_employee_ids()
 returns table (employee_id uuid)
@@ -252,7 +271,8 @@ as $$
   where role = 'employee'
     and deleted_at is not null
     and purge_at is not null
-    and purge_at <= now();
+    and purge_at <= now()
+    and purge_at >= deleted_at + interval '89 days';
 $$;
 
 revoke execute on function public.get_expired_employee_ids() from public, anon, authenticated;
