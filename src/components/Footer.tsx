@@ -191,6 +191,14 @@ export const Footer: React.FC<FooterProps> = ({ onNavigate }) => {
               Terms of Service
             </a>
             <span className="text-gray-700">·</span>
+            <a
+              href="/employee"
+              onClick={(e) => handleNavClick(e, '/employee')}
+              className="hover:text-uploom-400 transition-colors"
+            >
+              Employee Portal
+            </a>
+            <span className="text-gray-700">·</span>
             <button
               type="button"
               onClick={scrollToTop}

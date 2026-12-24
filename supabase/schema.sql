@@ -1,0 +1,259 @@
+-- =============================================================================
+-- UpLoom Employee Management System (/employee) — Hardened Supabase Schema
+-- Enforces strict Row-Level Security (RLS), private.is_admin(), column triggers,
+-- DB contact constraint, and 90-day retention helper (service_role only).
+-- =============================================================================
+
+create extension if not exists pgcrypto;
+create schema if not exists private;
+revoke all on schema private from public, anon;
+grant usage on schema private to authenticated, service_role;
+
+-- 1. Profiles table (linked 1:1 with auth.users managed by Supabase Auth)
+create table if not exists public.profiles (
+  id uuid primary key references auth.users(id) on delete cascade,
+  email text not null unique,
+  role text not null check (role in ('admin', 'employee')) default 'employee',
+  department text not null check (department in ('Sales')) default 'Sales',
+  full_name text not null default '',
+  phone text not null default '',
+  needs_onboarding boolean not null default true,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  deleted_at timestamptz,
+  purge_at timestamptz
+);
+
+create index if not exists idx_profiles_role on public.profiles(role);
+create index if not exists idx_profiles_deleted_purge on public.profiles(deleted_at, purge_at);
+
+-- 2. Leads table
+create table if not exists public.leads (
+  id uuid primary key default gen_random_uuid(),
+  employee_id uuid not null references public.profiles(id) on delete cascade,
+  client_name text not null default '',
+  company_name text not null default '',
+  email text not null default '',
+  phone text not null default '',
+  requirements text not null default '',
+  estimated_value text not null default '',
+  status text not null check (status in ('draft', 'pending', 'approved', 'rejected')) default 'draft',
+  payout_amount integer check (payout_amount is null or payout_amount >= 0),
+  payout_note text not null default '',
+  payment_received boolean not null default false,
+  payout_paid boolean not null default false,
+  rejection_reason text not null default '',
+  submitted_at timestamptz,
+  reviewed_at timestamptz,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  constraint leads_contact_required_when_submitted check (
+    status = 'draft'
+    or nullif(trim(email), '') is not null
+    or nullif(trim(phone), '') is not null
+  )
+);
+
+create index if not exists idx_leads_employee_id on public.leads(employee_id);
+create index if not exists idx_leads_status on public.leads(status);
+create index if not exists idx_leads_updated_at on public.leads(updated_at desc);
+
+-- 3. Automatic updated_at trigger
+create or replace function public.set_updated_at()
+returns trigger
+language plpgsql
+set search_path = public
+as $$
+begin
+  new.updated_at = now();
+  return new;
+end;
+$$;
+
+drop trigger if exists trg_profiles_updated_at on public.profiles;
+create trigger trg_profiles_updated_at
+  before update on public.profiles
+  for each row execute function public.set_updated_at();
+
+drop trigger if exists trg_leads_updated_at on public.leads;
+create trigger trg_leads_updated_at
+  before update on public.leads
+  for each row execute function public.set_updated_at();
+
+-- 4. Private admin check helper (not exposed on /rest/v1/rpc/*)
+create or replace function private.is_admin()
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select exists (
+    select 1
+    from public.profiles
+    where id = (select auth.uid())
+      and role = 'admin'
+      and deleted_at is null
+  );
+$$;
+
+-- Prevent employees from escalating role/department or altering delete timestamps
+create or replace function public.protect_profile_columns()
+returns trigger
+language plpgsql
+set search_path = public
+as $$
+begin
+  if not private.is_admin() and (select auth.role()) <> 'service_role' then
+    if new.role <> old.role
+       or new.department <> old.department
+       or new.deleted_at is distinct from old.deleted_at
+       or new.purge_at is distinct from old.purge_at then
+      raise exception 'Forbidden: only admins can modify role, department, or archival status';
+    end if;
+  end if;
+  return new;
+end;
+$$;
+
+drop trigger if exists trg_protect_profile_columns on public.profiles;
+create trigger trg_protect_profile_columns
+  before update on public.profiles
+  for each row execute function public.protect_profile_columns();
+
+-- 5. Enable Row-Level Security (RLS) — single authenticated-only policy per action
+alter table public.profiles enable row level security;
+alter table public.leads enable row level security;
+
+drop policy if exists "profiles_select_authenticated" on public.profiles;
+create policy "profiles_select_authenticated"
+  on public.profiles for select
+  to authenticated
+  using (
+    private.is_admin()
+    or (id = (select auth.uid()) and deleted_at is null)
+  );
+
+drop policy if exists "profiles_insert_admin" on public.profiles;
+create policy "profiles_insert_admin"
+  on public.profiles for insert
+  to authenticated
+  with check (private.is_admin());
+
+drop policy if exists "profiles_update_authenticated" on public.profiles;
+create policy "profiles_update_authenticated"
+  on public.profiles for update
+  to authenticated
+  using (
+    private.is_admin()
+    or (id = (select auth.uid()) and deleted_at is null)
+  )
+  with check (
+    private.is_admin()
+    or (
+      id = (select auth.uid())
+      and role = 'employee'
+      and deleted_at is null
+      and purge_at is null
+    )
+  );
+
+drop policy if exists "profiles_delete_admin" on public.profiles;
+create policy "profiles_delete_admin"
+  on public.profiles for delete
+  to authenticated
+  using (private.is_admin());
+
+drop policy if exists "leads_select_authenticated" on public.leads;
+create policy "leads_select_authenticated"
+  on public.leads for select
+  to authenticated
+  using (
+    private.is_admin()
+    or (
+      employee_id = (select auth.uid())
+      and exists (
+        select 1 from public.profiles p
+        where p.id = (select auth.uid()) and p.deleted_at is null
+      )
+    )
+  );
+
+drop policy if exists "leads_insert_authenticated" on public.leads;
+create policy "leads_insert_authenticated"
+  on public.leads for insert
+  to authenticated
+  with check (
+    private.is_admin()
+    or (
+      employee_id = (select auth.uid())
+      and status in ('draft', 'pending')
+      and payout_amount is null
+      and payment_received = false
+      and payout_paid = false
+      and exists (
+        select 1 from public.profiles p
+        where p.id = (select auth.uid()) and p.deleted_at is null
+      )
+    )
+  );
+
+drop policy if exists "leads_update_authenticated" on public.leads;
+create policy "leads_update_authenticated"
+  on public.leads for update
+  to authenticated
+  using (
+    private.is_admin()
+    or (
+      employee_id = (select auth.uid())
+      and status <> 'approved'
+      and exists (
+        select 1 from public.profiles p
+        where p.id = (select auth.uid()) and p.deleted_at is null
+      )
+    )
+  )
+  with check (
+    private.is_admin()
+    or (
+      employee_id = (select auth.uid())
+      and status in ('draft', 'pending')
+      and payout_amount is null
+      and payment_received = false
+      and payout_paid = false
+    )
+  );
+
+drop policy if exists "leads_delete_authenticated" on public.leads;
+create policy "leads_delete_authenticated"
+  on public.leads for delete
+  to authenticated
+  using (
+    private.is_admin()
+    or (
+      employee_id = (select auth.uid())
+      and status <> 'approved'
+      and exists (
+        select 1 from public.profiles p
+        where p.id = (select auth.uid()) and p.deleted_at is null
+      )
+    )
+  );
+
+-- 6. Automatic 90-day permanent purge function (called by Edge Function / service_role only)
+create or replace function public.get_expired_employee_ids()
+returns table (employee_id uuid)
+language sql
+security definer
+set search_path = public
+as $$
+  select id
+  from public.profiles
+  where role = 'employee'
+    and deleted_at is not null
+    and purge_at is not null
+    and purge_at <= now();
+$$;
+
+revoke execute on function public.get_expired_employee_ids() from public, anon, authenticated;
+grant execute on function public.get_expired_employee_ids() to service_role;

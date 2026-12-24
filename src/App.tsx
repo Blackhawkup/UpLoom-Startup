@@ -9,19 +9,25 @@ import { Contact } from './components/Contact';
 import { Footer } from './components/Footer';
 import { PrivacyPolicy } from './components/PrivacyPolicy';
 import { TermsOfService } from './components/TermsOfService';
+import { EmployeePortal } from './components/employee/EmployeePortal';
+
+const normalizePath = (pathname: string): string => {
+  const trimmed = pathname.length > 1 ? pathname.replace(/\/+$/, '') : pathname;
+  if (trimmed === '/privacy-policy' || trimmed === '/terms-of-service' || trimmed === '/employee') {
+    return trimmed;
+  }
+  return '/';
+};
 
 export const App: React.FC = () => {
-  const [currentPath, setCurrentPath] = useState<string>('/');
+  const [currentPath, setCurrentPath] = useState<string>(() =>
+    normalizePath(window.location.pathname)
+  );
 
   // Initialize and handle browser back/forward buttons
   useEffect(() => {
     const handlePopState = () => {
-      const path = window.location.pathname;
-      if (path === '/privacy-policy' || path === '/terms-of-service') {
-        setCurrentPath(path);
-      } else {
-        setCurrentPath('/');
-      }
+      setCurrentPath(normalizePath(window.location.pathname));
     };
 
     handlePopState();
@@ -31,9 +37,13 @@ export const App: React.FC = () => {
 
   const navigateTo = (path: string) => {
     window.history.pushState({}, '', path);
-    setCurrentPath(path);
+    setCurrentPath(normalizePath(path));
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
+
+  if (currentPath === '/employee') {
+    return <EmployeePortal onBackToSite={() => navigateTo('/')} />;
+  }
 
   return (
     <div className="min-h-screen bg-white text-[#0B0F17] flex flex-col font-sans selection:bg-uploom-500/20 selection:text-uploom-900 overflow-x-hidden w-full max-w-full">

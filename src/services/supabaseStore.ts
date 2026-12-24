@@ -1,0 +1,680 @@
+import {
+  CreateEmployeeInput,
+  EmployeeRecord,
+  EmployeeStoreData,
+  LeadRecord,
+  SaveLeadInput,
+  SessionUser,
+} from '../types/employee';
+import { isValidEmail } from '../utils/crypto';
+import { supabase } from './supabaseClient';
+
+interface DbProfileRow {
+  id: string;
+  email: string;
+  role: 'admin' | 'employee';
+  department: 'Sales';
+  full_name: string;
+  phone: string;
+  needs_onboarding: boolean;
+  created_at: string;
+  updated_at: string;
+  deleted_at: string | null;
+  purge_at: string | null;
+}
+
+interface DbLeadRow {
+  id: string;
+  employee_id: string;
+  client_name: string;
+  company_name: string;
+  email: string;
+  phone: string;
+  requirements: string;
+  estimated_value: string;
+  status: 'draft' | 'pending' | 'approved' | 'rejected';
+  payout_amount: number | null;
+  payout_note: string;
+  payment_received: boolean;
+  payout_paid: boolean;
+  rejection_reason: string;
+  submitted_at: string | null;
+  reviewed_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+function mapProfile(row: DbProfileRow): EmployeeRecord {
+  return {
+    id: row.id,
+    email: row.email,
+    passwordHash: '',
+    role: 'employee',
+    department: row.department,
+    fullName: row.full_name,
+    phone: row.phone,
+    needsOnboarding: row.needs_onboarding,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+    deletedAt: row.deleted_at,
+    purgeAt: row.purge_at,
+  };
+}
+
+function mapLead(row: DbLeadRow): LeadRecord {
+  return {
+    id: row.id,
+    employeeId: row.employee_id,
+    clientName: row.client_name,
+    companyName: row.company_name,
+    email: row.email,
+    phone: row.phone,
+    requirements: row.requirements,
+    estimatedValue: row.estimated_value,
+    status: row.status,
+    payoutAmount: row.payout_amount,
+    payoutNote: row.payout_note,
+    paymentReceived: row.payment_received,
+    payoutPaid: row.payout_paid,
+    rejectionReason: row.rejection_reason,
+    submittedAt: row.submitted_at,
+    reviewedAt: row.reviewed_at,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+function requireClient() {
+  if (!supabase) {
+    throw new Error('Supabase client is not configured.');
+  }
+  return supabase;
+}
+
+async function callAdminEdgeFunction<T>(
+  method: 'POST' | 'PATCH' | 'DELETE',
+  body: Record<string, unknown>
+): Promise<{ ok: true; data: T } | { ok: false; error: string }> {
+  const client = requireClient();
+  const {
+    data: { session },
+  } = await client.auth.getSession();
+
+  if (!session?.access_token) {
+    return { ok: false, error: 'Your admin session has expired. Please sign in again.' };
+  }
+
+  const baseUrl = import.meta.env.VITE_SUPABASE_URL;
+  const anonKey = import.meta.env.VITE_SUPABASE_ANON_KEY;
+  if (!baseUrl || !anonKey) {
+    return { ok: false, error: 'Supabase environment variables are missing.' };
+  }
+
+  try {
+    const res = await fetch(`${baseUrl}/functions/v1/admin-employees`, {
+      method,
+      headers: {
+        Authorization: `Bearer ${session.access_token}`,
+        apikey: anonKey,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(body),
+    });
+
+    if (res.status === 404) {
+      return {
+        ok: false,
+        error:
+          'Edge Function "admin-employees" is not deployed yet. Deploy supabase/functions/admin-employees to enable creating/archiving/purging employees.',
+      };
+    }
+
+    const payload = (await res.json().catch(() => ({}))) as { error?: string } & T;
+    if (!res.ok) {
+      return { ok: false, error: payload.error || 'Admin request failed.' };
+    }
+    return { ok: true, data: payload };
+  } catch {
+    return {
+      ok: false,
+      error:
+        'Could not reach Edge Function "admin-employees". Make sure it is deployed in Supabase.',
+    };
+  }
+}
+
+const PAGE_SIZE = 1000;
+const MAX_PAGES = 10; // Safely loads up to 10,000 leads (well above 20 employees x 100 leads = 2,000)
+
+async function fetchAllLeads(employeeId?: string): Promise<DbLeadRow[]> {
+  const client = requireClient();
+  const rows: DbLeadRow[] = [];
+
+  for (let page = 0; page < MAX_PAGES; page++) {
+    const from = page * PAGE_SIZE;
+    const to = from + PAGE_SIZE - 1;
+    let query = client
+      .from('leads')
+      .select('*')
+      .order('updated_at', { ascending: false })
+      .range(from, to);
+
+    if (employeeId) {
+      query = query.eq('employee_id', employeeId);
+    }
+
+    const { data, error } = await query;
+    if (error || !data) break;
+    rows.push(...(data as DbLeadRow[]));
+    if (data.length < PAGE_SIZE) break;
+  }
+
+  return rows;
+}
+
+export async function sbFetchStoreForUser(userId: string): Promise<{
+  session: SessionUser;
+  store: EmployeeStoreData;
+} | null> {
+  const client = requireClient();
+
+  const { data: myProfile, error: myErr } = await client
+    .from('profiles')
+    .select('*')
+    .eq('id', userId)
+    .maybeSingle();
+
+  if (myErr || !myProfile) return null;
+  const row = myProfile as DbProfileRow;
+  if (row.deleted_at) {
+    await client.auth.signOut();
+    return null;
+  }
+
+  const session: SessionUser = {
+    id: row.id,
+    role: row.role,
+    email: row.email,
+  };
+
+  if (row.role === 'admin') {
+    const [{ data: empRows }, leadRows] = await Promise.all([
+      client
+        .from('profiles')
+        .select('*')
+        .eq('role', 'employee')
+        .order('created_at', { ascending: false })
+        .range(0, PAGE_SIZE - 1),
+      fetchAllLeads(),
+    ]);
+
+    return {
+      session,
+      store: {
+        version: 2,
+        admin: {
+          id: row.id,
+          email: row.email,
+          passwordHash: '',
+          role: 'admin',
+          fullName: row.full_name || 'Admin',
+        },
+        employees: ((empRows || []) as DbProfileRow[]).map(mapProfile),
+        leads: leadRows.map(mapLead),
+      },
+    };
+  }
+
+  const leadRows = await fetchAllLeads(row.id);
+
+  return {
+    session,
+    store: {
+      version: 2,
+      admin: {
+        id: 'admin',
+        email: '',
+        passwordHash: '',
+        role: 'admin',
+        fullName: 'Admin',
+      },
+      employees: [mapProfile(row)],
+      leads: leadRows.map(mapLead),
+    },
+  };
+}
+
+export async function sbGetCurrentSession(): Promise<{
+  session: SessionUser;
+  store: EmployeeStoreData;
+} | null> {
+  const client = requireClient();
+  const {
+    data: { session },
+  } = await client.auth.getSession();
+  if (!session?.user?.id) return null;
+  return sbFetchStoreForUser(session.user.id);
+}
+
+export async function sbSignIn(
+  emailInput: string,
+  passwordInput: string
+): Promise<{ ok: true; session: SessionUser; store: EmployeeStoreData } | { ok: false; error: string }> {
+  const email = emailInput.trim().toLowerCase();
+  if (!email || !passwordInput) {
+    return { ok: false, error: 'Please enter both your email address and password.' };
+  }
+
+  const client = requireClient();
+  const { data, error } = await client.auth.signInWithPassword({
+    email,
+    password: passwordInput,
+  });
+
+  if (error || !data.user) {
+    return { ok: false, error: error?.message || 'Invalid email or password.' };
+  }
+
+  const loaded = await sbFetchStoreForUser(data.user.id);
+  if (!loaded) {
+    await client.auth.signOut();
+    return {
+      ok: false,
+      error: 'This account is inactive or missing a profile. Please contact the UpLoom admin.',
+    };
+  }
+
+  // Opportunistically trigger 90-day purge check for admins without blocking login
+  if (loaded.session.role === 'admin') {
+    void callAdminEdgeFunction('POST', { action: 'purge-expired' });
+  }
+
+  return { ok: true, session: loaded.session, store: loaded.store };
+}
+
+export async function sbSignOut(): Promise<void> {
+  const client = requireClient();
+  await client.auth.signOut();
+}
+
+export async function sbCreateEmployee(
+  input: CreateEmployeeInput
+): Promise<{ ok: true; employee: EmployeeRecord; store: EmployeeStoreData } | { ok: false; error: string }> {
+  const email = input.email.trim().toLowerCase();
+  if (!isValidEmail(email)) {
+    return { ok: false, error: 'Please enter a valid email address.' };
+  }
+  if (!input.password || input.password.length < 8) {
+    return { ok: false, error: 'Password must be at least 8 characters long.' };
+  }
+
+  const res = await callAdminEdgeFunction<{ employee: DbProfileRow }>('POST', {
+    email,
+    password: input.password,
+    department: input.department || 'Sales',
+  });
+  if (!res.ok) return res;
+
+  const client = requireClient();
+  const {
+    data: { user },
+  } = await client.auth.getUser();
+  if (!user) return { ok: false, error: 'Session expired.' };
+
+  const loaded = await sbFetchStoreForUser(user.id);
+  if (!loaded) return { ok: false, error: 'Failed to reload admin dashboard.' };
+
+  return {
+    ok: true,
+    employee: mapProfile(res.data.employee),
+    store: loaded.store,
+  };
+}
+
+export async function sbArchiveOrRestoreEmployee(
+  employeeId: string,
+  action: 'archive' | 'restore'
+): Promise<{ ok: true; store: EmployeeStoreData } | { ok: false; error: string }> {
+  const res = await callAdminEdgeFunction('PATCH', { employeeId, action });
+  if (!res.ok) return res;
+
+  const client = requireClient();
+  const {
+    data: { user },
+  } = await client.auth.getUser();
+  if (!user) return { ok: false, error: 'Session expired.' };
+  const loaded = await sbFetchStoreForUser(user.id);
+  if (!loaded) return { ok: false, error: 'Failed to refresh records.' };
+  return { ok: true, store: loaded.store };
+}
+
+export async function sbPermanentlyDeleteEmployee(
+  employeeId: string
+): Promise<{ ok: true; store: EmployeeStoreData } | { ok: false; error: string }> {
+  const res = await callAdminEdgeFunction('DELETE', { employeeId });
+  if (!res.ok) return res;
+
+  const client = requireClient();
+  const {
+    data: { user },
+  } = await client.auth.getUser();
+  if (!user) return { ok: false, error: 'Session expired.' };
+  const loaded = await sbFetchStoreForUser(user.id);
+  if (!loaded) return { ok: false, error: 'Failed to refresh records.' };
+  return { ok: true, store: loaded.store };
+}
+
+export async function sbUpdateEmployeeProfile(
+  employeeId: string,
+  payload: {
+    fullName: string;
+    email: string;
+    phone: string;
+    newPassword?: string;
+    completeOnboarding?: boolean;
+  }
+): Promise<{ ok: true; employee: EmployeeRecord; store: EmployeeStoreData } | { ok: false; error: string }> {
+  const fullName = payload.fullName.trim();
+  const email = payload.email.trim().toLowerCase();
+  const phone = payload.phone.trim();
+
+  if (fullName.length < 2) return { ok: false, error: 'Please enter your full name.' };
+  if (!isValidEmail(email)) return { ok: false, error: 'Please enter a valid email address.' };
+  if (phone.replace(/\D/g, '').length < 7) {
+    return { ok: false, error: 'Please enter a valid phone number.' };
+  }
+  if (payload.newPassword && payload.newPassword.length < 8) {
+    return { ok: false, error: 'New password must be at least 8 characters long.' };
+  }
+
+  const client = requireClient();
+  const {
+    data: { user },
+  } = await client.auth.getUser();
+  if (!user) return { ok: false, error: 'Session expired. Please sign in again.' };
+
+  // Update password and/or auth email if changed
+  const authUpdates: { email?: string; password?: string } = {};
+  if (payload.newPassword) authUpdates.password = payload.newPassword;
+  if (user.email?.toLowerCase() !== email) authUpdates.email = email;
+  if (Object.keys(authUpdates).length > 0) {
+    const { error: authErr } = await client.auth.updateUser(authUpdates);
+    if (authErr) return { ok: false, error: authErr.message };
+  }
+
+  const profilePatch: Record<string, unknown> = {
+    full_name: fullName,
+    email,
+    phone,
+  };
+  if (payload.completeOnboarding) profilePatch.needs_onboarding = false;
+
+  const { data: updated, error: profErr } = await client
+    .from('profiles')
+    .update(profilePatch)
+    .eq('id', employeeId)
+    .select('*')
+    .single();
+
+  if (profErr || !updated) {
+    return { ok: false, error: profErr?.message || 'Failed to update profile.' };
+  }
+
+  const loaded = await sbFetchStoreForUser(user.id);
+  if (!loaded) return { ok: false, error: 'Failed to reload profile.' };
+
+  return {
+    ok: true,
+    employee: mapProfile(updated as DbProfileRow),
+    store: loaded.store,
+  };
+}
+
+export async function sbCreateLead(
+  employeeId: string,
+  input: SaveLeadInput,
+  submitForApproval: boolean
+): Promise<{ ok: true; lead: LeadRecord; store: EmployeeStoreData } | { ok: false; error: string }> {
+  const email = input.email.trim();
+  const phone = input.phone.trim();
+  if (submitForApproval && !email && !phone) {
+    return {
+      ok: false,
+      error: 'An email address or phone number is required to submit a lead for approval.',
+    };
+  }
+  if (submitForApproval && email && !isValidEmail(email)) {
+    return { ok: false, error: 'Please enter a valid email address before submitting.' };
+  }
+
+  const client = requireClient();
+  const now = new Date().toISOString();
+  const { data, error } = await client
+    .from('leads')
+    .insert({
+      employee_id: employeeId,
+      client_name: input.clientName.trim(),
+      company_name: input.companyName.trim(),
+      email,
+      phone,
+      requirements: input.requirements.trim(),
+      estimated_value: input.estimatedValue.trim(),
+      status: submitForApproval ? 'pending' : 'draft',
+      submitted_at: submitForApproval ? now : null,
+    })
+    .select('*')
+    .single();
+
+  if (error || !data) {
+    return { ok: false, error: error?.message || 'Failed to save lead.' };
+  }
+
+  const loaded = await sbFetchStoreForUser(employeeId);
+  if (!loaded) return { ok: false, error: 'Failed to reload leads.' };
+
+  return { ok: true, lead: mapLead(data as DbLeadRow), store: loaded.store };
+}
+
+export async function sbUpdateLead(
+  employeeId: string,
+  existingStatus: LeadRecord['status'],
+  leadId: string,
+  input: SaveLeadInput,
+  mode: 'keep' | 'draft' | 'submit'
+): Promise<{ ok: true; lead: LeadRecord; store: EmployeeStoreData } | { ok: false; error: string }> {
+  const email = input.email.trim();
+  const phone = input.phone.trim();
+  const shouldSubmit = mode === 'submit' || (mode === 'keep' && existingStatus === 'pending');
+
+  if (shouldSubmit && !email && !phone) {
+    return {
+      ok: false,
+      error: 'An email address or phone number is required to submit a lead for approval.',
+    };
+  }
+  if (shouldSubmit && email && !isValidEmail(email)) {
+    return { ok: false, error: 'Please enter a valid email address before submitting.' };
+  }
+
+  const nextStatus = mode === 'submit' ? 'pending' : mode === 'draft' ? 'draft' : existingStatus;
+  const now = new Date().toISOString();
+
+  const patch: Record<string, unknown> = {
+    client_name: input.clientName.trim(),
+    company_name: input.companyName.trim(),
+    email,
+    phone,
+    requirements: input.requirements.trim(),
+    estimated_value: input.estimatedValue.trim(),
+    status: nextStatus,
+  };
+  if (mode === 'submit') {
+    patch.submitted_at = now;
+    patch.rejection_reason = '';
+  } else if (mode === 'draft') {
+    patch.submitted_at = null;
+  }
+
+  const client = requireClient();
+  const { data, error } = await client
+    .from('leads')
+    .update(patch)
+    .eq('id', leadId)
+    .select('*')
+    .single();
+
+  if (error || !data) {
+    return { ok: false, error: error?.message || 'Failed to update lead.' };
+  }
+
+  const loaded = await sbFetchStoreForUser(employeeId);
+  if (!loaded) return { ok: false, error: 'Failed to reload leads.' };
+
+  return { ok: true, lead: mapLead(data as DbLeadRow), store: loaded.store };
+}
+
+export async function sbSubmitDraftLead(
+  employeeId: string,
+  lead: LeadRecord
+): Promise<{ ok: true; store: EmployeeStoreData } | { ok: false; error: string }> {
+  if (!lead.email.trim() && !lead.phone.trim()) {
+    return {
+      ok: false,
+      error: 'Please edit this lead and add an email address or phone number before submitting.',
+    };
+  }
+  if (lead.email.trim() && !isValidEmail(lead.email.trim())) {
+    return { ok: false, error: 'Please enter a valid email address before submitting.' };
+  }
+
+  const client = requireClient();
+  const { error } = await client
+    .from('leads')
+    .update({
+      status: 'pending',
+      submitted_at: new Date().toISOString(),
+      rejection_reason: '',
+    })
+    .eq('id', lead.id);
+
+  if (error) return { ok: false, error: error.message };
+  const loaded = await sbFetchStoreForUser(employeeId);
+  if (!loaded) return { ok: false, error: 'Failed to reload leads.' };
+  return { ok: true, store: loaded.store };
+}
+
+export async function sbWithdrawLead(
+  employeeId: string,
+  leadId: string
+): Promise<{ ok: true; store: EmployeeStoreData } | { ok: false; error: string }> {
+  const client = requireClient();
+  const { error } = await client
+    .from('leads')
+    .update({ status: 'draft', submitted_at: null })
+    .eq('id', leadId);
+  if (error) return { ok: false, error: error.message };
+  const loaded = await sbFetchStoreForUser(employeeId);
+  if (!loaded) return { ok: false, error: 'Failed to reload leads.' };
+  return { ok: true, store: loaded.store };
+}
+
+export async function sbDeleteLead(
+  employeeId: string,
+  leadId: string
+): Promise<{ ok: true; store: EmployeeStoreData } | { ok: false; error: string }> {
+  const client = requireClient();
+  const { error } = await client.from('leads').delete().eq('id', leadId);
+  if (error) return { ok: false, error: error.message };
+  const loaded = await sbFetchStoreForUser(employeeId);
+  if (!loaded) return { ok: false, error: 'Failed to reload leads.' };
+  return { ok: true, store: loaded.store };
+}
+
+export async function sbApproveLead(
+  leadId: string,
+  payoutAmount: number | null,
+  payoutNote: string
+): Promise<{ ok: true; store: EmployeeStoreData } | { ok: false; error: string }> {
+  const client = requireClient();
+  const {
+    data: { user },
+  } = await client.auth.getUser();
+  if (!user) return { ok: false, error: 'Session expired.' };
+
+  const patch: Record<string, unknown> = {
+    status: 'approved',
+    payout_note: payoutNote.trim(),
+    rejection_reason: '',
+    reviewed_at: new Date().toISOString(),
+  };
+  if (payoutAmount !== null && !Number.isNaN(payoutAmount) && payoutAmount >= 0) {
+    patch.payout_amount = Math.round(payoutAmount);
+  }
+
+  const { error } = await client.from('leads').update(patch).eq('id', leadId);
+  if (error) return { ok: false, error: error.message };
+  const loaded = await sbFetchStoreForUser(user.id);
+  if (!loaded) return { ok: false, error: 'Failed to reload leads.' };
+  return { ok: true, store: loaded.store };
+}
+
+export async function sbRejectLead(
+  leadId: string,
+  reason: string
+): Promise<{ ok: true; store: EmployeeStoreData } | { ok: false; error: string }> {
+  const client = requireClient();
+  const {
+    data: { user },
+  } = await client.auth.getUser();
+  if (!user) return { ok: false, error: 'Session expired.' };
+
+  const { error } = await client
+    .from('leads')
+    .update({
+      status: 'rejected',
+      rejection_reason: reason.trim(),
+      payout_amount: null,
+      payout_note: '',
+      payment_received: false,
+      payout_paid: false,
+      reviewed_at: new Date().toISOString(),
+    })
+    .eq('id', leadId);
+
+  if (error) return { ok: false, error: error.message };
+  const loaded = await sbFetchStoreForUser(user.id);
+  if (!loaded) return { ok: false, error: 'Failed to reload leads.' };
+  return { ok: true, store: loaded.store };
+}
+
+export async function sbUpdateLeadPayout(
+  leadId: string,
+  payload: {
+    payoutAmount: number | null;
+    payoutNote?: string;
+    paymentReceived?: boolean;
+    payoutPaid?: boolean;
+  }
+): Promise<{ ok: true; store: EmployeeStoreData } | { ok: false; error: string }> {
+  const client = requireClient();
+  const {
+    data: { user },
+  } = await client.auth.getUser();
+  if (!user) return { ok: false, error: 'Session expired.' };
+
+  const patch: Record<string, unknown> = {
+    payout_amount:
+      payload.payoutAmount !== null && !Number.isNaN(payload.payoutAmount) && payload.payoutAmount >= 0
+        ? Math.round(payload.payoutAmount)
+        : null,
+  };
+  if (payload.payoutNote !== undefined) patch.payout_note = payload.payoutNote.trim();
+  if (payload.paymentReceived !== undefined) patch.payment_received = payload.paymentReceived;
+  if (payload.payoutPaid !== undefined) patch.payout_paid = payload.payoutPaid;
+
+  const { error } = await client.from('leads').update(patch).eq('id', leadId);
+  if (error) return { ok: false, error: error.message };
+  const loaded = await sbFetchStoreForUser(user.id);
+  if (!loaded) return { ok: false, error: 'Failed to reload leads.' };
+  return { ok: true, store: loaded.store };
+}

@@ -30,6 +30,11 @@ scripts/
 dom_dump.html
 .env
 .env.*
+!.env.example
+*.pem
+*.key
+gitleaks-report.json
+supabase/.temp/
 # Loose root screenshots / captures
 /*.png
 /*.jpg
