@@ -152,10 +152,10 @@ export const Footer: React.FC<FooterProps> = ({ onNavigate }) => {
               <div className="flex items-start gap-3">
                 <Phone className="w-4 h-4 text-uploom-400 shrink-0 mt-0.5" />
                 <a
-                  href="tel:+919582608000"
+                  href="tel:+919878727800"
                   className="hover:text-uploom-400 transition-colors font-medium"
                 >
-                  +91 9582608000
+                  +91 9878727800
                 </a>
               </div>
               <div className="flex items-start gap-3">

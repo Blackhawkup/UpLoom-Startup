@@ -179,10 +179,10 @@ export const Contact: React.FC = () => {
                       Telephone
                     </span>
                     <a
-                      href="tel:+919582608000"
+                      href="tel:+919878727800"
                       className="text-base font-semibold text-gray-950 hover:text-uploom-700 transition-colors"
                     >
-                      +91 9582608000
+                      +91 9878727800
                     </a>
                     <p className="text-xs text-gray-500 mt-0.5">
                       Direct engineering & business inquiry line.
