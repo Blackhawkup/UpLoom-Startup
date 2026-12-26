@@ -35,7 +35,12 @@ import {
   sbUpdateLead,
   sbWithdrawLead,
 } from '../../services/supabaseStore';
-import { formatDate, formatINR } from '../../utils/crypto';
+import {
+  formatDate,
+  formatINR,
+  getEmailValidationError,
+  getPhoneValidationError,
+} from '../../utils/crypto';
 import { UpLoomLogo } from '../UpLoomLogo';
 import { ConfirmDialog, LeadStatusBadge, PortalModal } from './StatusBadge';
 
@@ -88,6 +93,9 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
   const [showPasswords, setShowPasswords] = useState(false);
   const [profileError, setProfileError] = useState<string | null>(null);
   const [savingProfile, setSavingProfile] = useState(false);
+
+  const profileEmailHint = profileEmail.trim() ? getEmailValidationError(profileEmail) : null;
+  const profilePhoneHint = profilePhone.trim() ? getPhoneValidationError(profilePhone) : null;
 
   const showToast = (msg: string) => {
     setToast(msg);
@@ -246,6 +254,21 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
     setProfileError(null);
+
+    if (profileName.trim().length < 2) {
+      setProfileError('Please enter your full name.');
+      return;
+    }
+    const emailErr = getEmailValidationError(profileEmail);
+    if (emailErr) {
+      setProfileError(emailErr);
+      return;
+    }
+    const phoneErr = getPhoneValidationError(profilePhone);
+    if (phoneErr) {
+      setProfileError(phoneErr);
+      return;
+    }
 
     if (newPassword || confirmPassword) {
       if (newPassword.length < 8) {
@@ -765,7 +788,7 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
         open={profileModalOpen}
         onClose={() => setProfileModalOpen(false)}
         title="Profile & Password"
-        subtitle="Update your contact details or reset your account password."
+        subtitle="Add your personal email and personal phone number, or reset your account password."
       >
         <form onSubmit={handleSaveProfile} className="space-y-4" noValidate>
           <div>
@@ -794,7 +817,7 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
                 htmlFor="prof-email"
                 className="block text-xs font-mono uppercase tracking-wider font-semibold text-gray-600 mb-1.5"
               >
-                Email Address <span className="text-rose-500">*</span>
+                Personal Email <span className="text-rose-500">*</span>
               </label>
               <input
                 id="prof-email"
@@ -805,8 +828,17 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
                   setProfileEmail(e.target.value);
                   if (profileError) setProfileError(null);
                 }}
-                className="w-full px-3.5 py-2.5 text-sm text-gray-950 bg-[#FAFBFC] border border-gray-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-uploom-500/30 focus:border-uploom-500"
+                placeholder="name@gmail.com"
+                aria-invalid={Boolean(profileEmailHint)}
+                className={`w-full px-3.5 py-2.5 text-sm text-gray-950 bg-[#FAFBFC] border rounded-xl focus:bg-white focus:outline-none focus:ring-2 ${
+                  profileEmailHint
+                    ? 'border-rose-300 focus:ring-rose-500/20 focus:border-rose-500'
+                    : 'border-gray-200 focus:ring-uploom-500/30 focus:border-uploom-500'
+                }`}
               />
+              <p className={`text-[11px] mt-1 ${profileEmailHint ? 'text-rose-600' : 'text-gray-500'}`}>
+                {profileEmailHint || 'Add your personal email address.'}
+              </p>
             </div>
 
             <div>
@@ -814,19 +846,29 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
                 htmlFor="prof-phone"
                 className="block text-xs font-mono uppercase tracking-wider font-semibold text-gray-600 mb-1.5"
               >
-                Phone Number <span className="text-rose-500">*</span>
+                Personal Phone Number <span className="text-rose-500">*</span>
               </label>
               <input
                 id="prof-phone"
                 type="tel"
+                inputMode="tel"
                 required
                 value={profilePhone}
                 onChange={(e) => {
                   setProfilePhone(e.target.value);
                   if (profileError) setProfileError(null);
                 }}
-                className="w-full px-3.5 py-2.5 text-sm text-gray-950 bg-[#FAFBFC] border border-gray-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-uploom-500/30 focus:border-uploom-500"
+                placeholder="+91 98765 43210"
+                aria-invalid={Boolean(profilePhoneHint)}
+                className={`w-full px-3.5 py-2.5 text-sm text-gray-950 bg-[#FAFBFC] border rounded-xl focus:bg-white focus:outline-none focus:ring-2 ${
+                  profilePhoneHint
+                    ? 'border-rose-300 focus:ring-rose-500/20 focus:border-rose-500'
+                    : 'border-gray-200 focus:ring-uploom-500/30 focus:border-uploom-500'
+                }`}
               />
+              <p className={`text-[11px] mt-1 ${profilePhoneHint ? 'text-rose-600' : 'text-gray-500'}`}>
+                {profilePhoneHint || 'Add your personal phone number.'}
+              </p>
             </div>
           </div>
 

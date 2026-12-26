@@ -191,10 +191,69 @@ export function getDaysRemaining(purgeAt: string | null | undefined): number {
 }
 
 export function isValidEmail(email: string): boolean {
-  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
+  const cleaned = email.trim();
+  if (!cleaned || cleaned.length > 254) return false;
+  if (cleaned.includes('..')) return false;
+  const parts = cleaned.split('@');
+  if (parts.length !== 2) return false;
+  const [local, domain] = parts;
+  if (!local || local.length > 64 || local.startsWith('.') || local.endsWith('.')) return false;
+  if (!/^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+$/.test(local)) return false;
+  if (!domain || domain.length > 253 || domain.startsWith('.') || domain.endsWith('.')) return false;
+  const labels = domain.split('.');
+  if (labels.length < 2) return false;
+  const tld = labels[labels.length - 1];
+  if (!/^[A-Za-z]{2,}$/.test(tld)) return false;
+  return labels.every(
+    (label) => label.length > 0 && label.length <= 63 && /^[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?$/.test(label)
+  );
+}
+
+export function getEmailValidationError(email: string): string | null {
+  const cleaned = email.trim();
+  if (!cleaned) return 'Please enter your personal email address.';
+  if (!isValidEmail(cleaned)) {
+    return 'Please enter a valid email address (e.g. name@gmail.com).';
+  }
+  return null;
 }
 
 export function isValidPhone(phone: string): boolean {
-  const digits = phone.replace(/\D/g, '');
-  return digits.length >= 7 && digits.length <= 15;
+  const cleaned = phone.trim();
+  if (!cleaned) return false;
+  // Allow only digits, optional leading +, spaces, hyphens, and parentheses
+  if (!/^\+?[\d\s()-]+$/.test(cleaned)) return false;
+  const digits = cleaned.replace(/\D/g, '');
+  // Reject repeated single-digit placeholders like 0000000000 or 9999999999
+  if (/^(\d)\1+$/.test(digits)) return false;
+  // Indian mobile with +91 / 91 prefix
+  if (cleaned.startsWith('+91') || (digits.length === 12 && digits.startsWith('91'))) {
+    const national = digits.slice(2);
+    return /^[6-9]\d{9}$/.test(national);
+  }
+  // Plain 10-digit number (Indian mobile format)
+  if (digits.length === 10 && !cleaned.startsWith('+')) {
+    return /^[6-9]\d{9}$/.test(digits);
+  }
+  // Other international numbers with explicit country code (+...)
+  if (cleaned.startsWith('+')) {
+    return digits.length >= 8 && digits.length <= 15;
+  }
+  return false;
+}
+
+export function getPhoneValidationError(phone: string): string | null {
+  const cleaned = phone.trim();
+  if (!cleaned) return 'Please enter your personal phone number.';
+  if (!/^\+?[\d\s()-]+$/.test(cleaned)) {
+    return 'Phone number can only contain digits, spaces, hyphens, parentheses, or a leading +.';
+  }
+  const digits = cleaned.replace(/\D/g, '');
+  if (/^(\d)\1+$/.test(digits)) {
+    return 'Please enter a real phone number.';
+  }
+  if (!isValidPhone(cleaned)) {
+    return 'Enter a valid 10-digit mobile number (e.g. 9876543210 or +91 98765 43210).';
+  }
+  return null;
 }

@@ -6,7 +6,7 @@ import {
   SaveLeadInput,
   SessionUser,
 } from '../types/employee';
-import { isValidEmail } from '../utils/crypto';
+import { getEmailValidationError, getPhoneValidationError, isValidEmail } from '../utils/crypto';
 import { supabase } from './supabaseClient';
 
 interface DbProfileRow {
@@ -445,10 +445,10 @@ export async function sbUpdateEmployeeProfile(
   const phone = payload.phone.trim();
 
   if (fullName.length < 2) return { ok: false, error: 'Please enter your full name.' };
-  if (!isValidEmail(email)) return { ok: false, error: 'Please enter a valid email address.' };
-  if (phone.replace(/\D/g, '').length < 7) {
-    return { ok: false, error: 'Please enter a valid phone number.' };
-  }
+  const emailErr = getEmailValidationError(email);
+  if (emailErr) return { ok: false, error: emailErr };
+  const phoneErr = getPhoneValidationError(phone);
+  if (phoneErr) return { ok: false, error: phoneErr };
   if (payload.newPassword && payload.newPassword.length < 8) {
     return { ok: false, error: 'New password must be at least 8 characters long.' };
   }

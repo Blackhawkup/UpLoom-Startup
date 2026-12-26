@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { User, Mail, Phone, Lock, Eye, EyeOff, ArrowRight, LogOut, Sparkles } from 'lucide-react';
 import { EmployeeRecord } from '../../types/employee';
+import { getEmailValidationError, getPhoneValidationError } from '../../utils/crypto';
 import { UpLoomLogo } from '../UpLoomLogo';
 
 interface OnboardingViewProps {
@@ -28,9 +29,27 @@ export const OnboardingView: React.FC<OnboardingViewProps> = ({
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
+  const emailHint = email.trim() ? getEmailValidationError(email) : null;
+  const phoneHint = phone.trim() ? getPhoneValidationError(phone) : null;
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+
+    if (fullName.trim().length < 2) {
+      setError('Please enter your full name.');
+      return;
+    }
+    const emailErr = getEmailValidationError(email);
+    if (emailErr) {
+      setError(emailErr);
+      return;
+    }
+    const phoneErr = getPhoneValidationError(phone);
+    if (phoneErr) {
+      setError(phoneErr);
+      return;
+    }
 
     if (newPassword || confirmPassword) {
       if (newPassword.length < 8) {
@@ -85,7 +104,7 @@ export const OnboardingView: React.FC<OnboardingViewProps> = ({
               Complete your profile
             </h1>
             <p className="text-sm text-gray-600 mt-1.5">
-              Welcome to UpLoom! Please enter your details below before accessing your Sales dashboard.
+              Welcome to UpLoom! Please add your personal email and personal phone number along with your full name before accessing your Sales dashboard.
               You can also reset your password right now.
             </p>
           </div>
@@ -122,7 +141,7 @@ export const OnboardingView: React.FC<OnboardingViewProps> = ({
                     htmlFor="ob-email"
                     className="block text-xs font-mono uppercase tracking-wider font-semibold text-gray-600 mb-1.5"
                   >
-                    Email Address <span className="text-rose-500">*</span>
+                    Personal Email <span className="text-rose-500">*</span>
                   </label>
                   <div className="relative">
                     <Mail className="w-4 h-4 text-gray-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -135,10 +154,18 @@ export const OnboardingView: React.FC<OnboardingViewProps> = ({
                         setEmail(e.target.value);
                         if (error) setError(null);
                       }}
-                      placeholder="rohan@example.com"
-                      className="w-full pl-10 pr-3 py-2.5 text-sm text-gray-950 bg-[#FAFBFC] border border-gray-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-uploom-500/30 focus:border-uploom-500"
+                      placeholder="name@gmail.com"
+                      aria-invalid={Boolean(emailHint)}
+                      className={`w-full pl-10 pr-3 py-2.5 text-sm text-gray-950 bg-[#FAFBFC] border rounded-xl focus:bg-white focus:outline-none focus:ring-2 ${
+                        emailHint
+                          ? 'border-rose-300 focus:ring-rose-500/20 focus:border-rose-500'
+                          : 'border-gray-200 focus:ring-uploom-500/30 focus:border-uploom-500'
+                      }`}
                     />
                   </div>
+                  <p className={`text-[11px] mt-1 ${emailHint ? 'text-rose-600' : 'text-gray-500'}`}>
+                    {emailHint || 'Add your personal email address.'}
+                  </p>
                 </div>
 
                 <div>
@@ -146,13 +173,14 @@ export const OnboardingView: React.FC<OnboardingViewProps> = ({
                     htmlFor="ob-phone"
                     className="block text-xs font-mono uppercase tracking-wider font-semibold text-gray-600 mb-1.5"
                   >
-                    Phone Number <span className="text-rose-500">*</span>
+                    Personal Phone Number <span className="text-rose-500">*</span>
                   </label>
                   <div className="relative">
                     <Phone className="w-4 h-4 text-gray-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                     <input
                       id="ob-phone"
                       type="tel"
+                      inputMode="tel"
                       required
                       value={phone}
                       onChange={(e) => {
@@ -160,9 +188,17 @@ export const OnboardingView: React.FC<OnboardingViewProps> = ({
                         if (error) setError(null);
                       }}
                       placeholder="+91 98765 43210"
-                      className="w-full pl-10 pr-3 py-2.5 text-sm text-gray-950 bg-[#FAFBFC] border border-gray-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-uploom-500/30 focus:border-uploom-500"
+                      aria-invalid={Boolean(phoneHint)}
+                      className={`w-full pl-10 pr-3 py-2.5 text-sm text-gray-950 bg-[#FAFBFC] border rounded-xl focus:bg-white focus:outline-none focus:ring-2 ${
+                        phoneHint
+                          ? 'border-rose-300 focus:ring-rose-500/20 focus:border-rose-500'
+                          : 'border-gray-200 focus:ring-uploom-500/30 focus:border-uploom-500'
+                      }`}
                     />
                   </div>
+                  <p className={`text-[11px] mt-1 ${phoneHint ? 'text-rose-600' : 'text-gray-500'}`}>
+                    {phoneHint || 'Add your personal phone number.'}
+                  </p>
                 </div>
               </div>
 
