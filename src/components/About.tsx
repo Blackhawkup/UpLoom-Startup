@@ -58,7 +58,7 @@ export const About: React.FC = () => {
             <p>
               We engineer full-cycle technology across <strong>custom software</strong>, operational <strong>management systems</strong>,
               modern <strong>websites</strong>, and <strong>workflow & email automation</strong> pipelines. In parallel, we build and deploy
-              applied AI systems — including natural <strong>conversational voice agents</strong> and <strong>automated virtual receptionists</strong> that
+              applied AI systems, including natural <strong>conversational voice agents</strong> and <strong>automated virtual receptionists</strong> that
               streamline customer interactions 24/7.
             </p>
             <p>

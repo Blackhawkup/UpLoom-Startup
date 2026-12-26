@@ -59,7 +59,7 @@ export const Hero: React.FC = () => {
           {/* Supporting Copy with Typewriter Effect */}
           <div className="text-base sm:text-xl lg:text-2xl text-gray-600 font-normal leading-relaxed mb-8 sm:mb-10 max-w-2xl text-pretty min-h-[3.5em]">
             <TypewriterText
-              text="From custom software, management systems, and modern websites to AI voice agents, automated receptionists, and workflow automation — UpLoom transforms complex challenges into practical, scalable technology."
+              text="From custom software, management systems, and modern websites to AI voice agents, automated receptionists, and workflow automation. UpLoom transforms complex challenges into practical, scalable technology."
               speedMs={14}
               delayMs={350}
             />

@@ -6,7 +6,7 @@ export const capabilities: Capability[] = [
     letter: 'A',
     title: 'Custom Software & Management Systems',
     tagline: 'Tailored digital architectures, operational ERPs, and business management engines.',
-    description: 'We design and build purpose-crafted software tailored to specific business requirements, delivering scalable architecture from Day One — from full-featured management systems (ERP, CRM, operational portals) to bespoke enterprise web platforms.',
+    description: 'We design and build purpose-crafted software tailored to specific business requirements, delivering scalable architecture from Day One, from full-featured management systems (ERP, CRM, operational portals) to bespoke enterprise web platforms.',
     iconName: 'Code2',
     badge: 'Core Competency',
     items: [

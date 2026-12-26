@@ -71,7 +71,7 @@ export const Contact: React.FC = () => {
 
   const generateMailtoUrl = () => {
     const subject = encodeURIComponent(
-      `[UpLoom Project Inquiry] ${formData.projectType} — ${formData.name}${
+      `[UpLoom Project Inquiry] ${formData.projectType} - ${formData.name}${
         formData.organization ? ` (${formData.organization})` : ''
       }`
     );
@@ -95,7 +95,7 @@ export const Contact: React.FC = () => {
   const getFormattedEmailText = () => {
     return (
       `To: official@uploom.co.in\n` +
-      `Subject: [UpLoom Project Inquiry] ${formData.projectType} — ${formData.name}\n\n` +
+      `Subject: [UpLoom Project Inquiry] ${formData.projectType} - ${formData.name}\n\n` +
       `Name: ${formData.name}\n` +
       `Email: ${formData.email}\n` +
       `Organization: ${formData.organization || 'N/A'}\n` +
@@ -125,7 +125,7 @@ export const Contact: React.FC = () => {
   return (
     <section id="contact" className="py-24 sm:py-32 bg-white relative border-t border-gray-100">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-12 lg:gap-16 items-start">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-12 lg:gap-16 items-start lg:items-center">
           {/* Left Column: Contact Information & Direct Channels */}
           <div className="lg:col-span-5">
             <div className="inline-flex items-center gap-2 font-mono text-xs font-semibold uppercase tracking-wider text-uploom-700 bg-uploom-50 px-3 py-1 rounded-full mb-4">
@@ -386,7 +386,7 @@ export const Contact: React.FC = () => {
                         <span>Send Project Inquiry</span>
                         <Send className="w-4 h-4" />
                       </button>
-                      <p className="text-[11px] text-gray-500 text-center mt-3 font-mono">
+                      <p className="text-[11px] text-gray-500 text-center text-balance mt-3 font-mono">
                         Submitting initiates a secure direct email dispatch to official@uploom.co.in. No spam, ever.
                       </p>
                     </div>

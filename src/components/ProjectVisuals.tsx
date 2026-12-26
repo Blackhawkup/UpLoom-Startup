@@ -16,11 +16,11 @@ export const VoiceInterruptionVisual: React.FC = () => {
       </div>
 
       {/* Kinetic Waveform Conduit (Glass tube inspired by industrial design reference) */}
-      <div className="relative my-auto flex items-center justify-center py-2">
+      <div className="relative my-auto flex items-center justify-center py-1">
         {/* Horizontal glass conduit bar */}
-        <div className="absolute inset-x-4 h-6 rounded-full bg-slate-800/40 border border-slate-700/50 backdrop-blur-sm pointer-events-none" />
+        <div className="absolute inset-x-4 h-5 rounded-full bg-slate-800/40 border border-slate-700/50 backdrop-blur-sm pointer-events-none" />
 
-        <div className="flex items-center justify-center gap-1.5 h-12 relative z-10">
+        <div className="flex items-center justify-center gap-1.5 h-10 relative z-10">
           {[25, 45, 75, 40, 30, 85, 95, 50, 35, 90, 100, 45, 25, 60, 80, 35, 20, 65].map((h, i) => (
             <div
               key={i}
@@ -33,15 +33,15 @@ export const VoiceInterruptionVisual: React.FC = () => {
 
       {/* State Logic Gate */}
       <div className="grid grid-cols-2 gap-2 pt-2 border-t border-slate-800/80 text-[10px] relative z-10">
-        <div className="px-2.5 py-1.5 rounded-lg bg-slate-800/60 border border-slate-700/60 flex items-center justify-between">
-          <span className="text-gray-400">"yeah / hmm"</span>
-          <span className="text-emerald-400 font-bold bg-emerald-950/80 px-1.5 py-0.5 rounded text-[9px]">
+        <div className="px-2 py-1.5 rounded-lg bg-slate-800/60 border border-slate-700/60 flex flex-col items-center justify-center gap-1 text-center">
+          <span className="text-gray-400 whitespace-nowrap">"yeah / hmm"</span>
+          <span className="text-emerald-400 font-bold bg-emerald-950/80 px-1.5 py-0.5 rounded text-[9px] whitespace-nowrap">
             PASS (SPEAKING)
           </span>
         </div>
-        <div className="px-2.5 py-1.5 rounded-lg bg-slate-800/60 border border-slate-700/60 flex items-center justify-between">
-          <span className="text-gray-400">"stop / wait"</span>
-          <span className="text-rose-400 font-bold bg-rose-950/80 px-1.5 py-0.5 rounded text-[9px]">
+        <div className="px-2 py-1.5 rounded-lg bg-slate-800/60 border border-slate-700/60 flex flex-col items-center justify-center gap-1 text-center">
+          <span className="text-gray-400 whitespace-nowrap">"stop / wait"</span>
+          <span className="text-rose-400 font-bold bg-rose-950/80 px-1.5 py-0.5 rounded text-[9px] whitespace-nowrap">
             INTERRUPT
           </span>
         </div>

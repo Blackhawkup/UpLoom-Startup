@@ -84,58 +84,63 @@ export const FeaturedProjects: React.FC = () => {
             <h3 className="font-mono text-xs font-bold uppercase tracking-wider text-gray-500">
               Featured Systems Architecture
             </h3>
-            <span className="text-xs font-mono text-gray-400">01 — 03</span>
+            <span className="text-xs font-mono text-gray-400">01 - 03</span>
           </div>
 
-          <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-x-8 gap-y-8 lg:gap-y-0">
             {featuredProjects.map((project, idx) => (
-              <GlideTile key={project.id} delay={idx * 0.1} yOffset={20}>
-                <div className="group relative flex flex-col justify-between h-full rounded-3xl bg-white border border-gray-200/90 p-6 sm:p-8 hover:border-uploom-400 transition-all duration-300 hover:shadow-card-hover">
-                  <div>
-                    {/* Top metadata */}
-                    <div className="flex items-center justify-between mb-4">
-                      <span className="font-mono text-xs font-bold text-uploom-700 bg-uploom-50 px-2.5 py-0.5 rounded-md">
-                        PROJECT {project.number}
+              <GlideTile
+                key={project.id}
+                delay={idx * 0.1}
+                yOffset={20}
+                className="h-full min-w-0 lg:row-span-7 lg:grid lg:grid-cols-[minmax(0,1fr)] lg:grid-rows-subgrid"
+              >
+                <div className="group relative flex flex-col lg:grid lg:grid-cols-[minmax(0,1fr)] lg:grid-rows-subgrid lg:row-span-7 h-full min-w-0 rounded-3xl bg-white border border-gray-200/90 p-6 sm:p-8 hover:border-uploom-400 transition-all duration-300 hover:shadow-card-hover">
+                  {/* Top metadata */}
+                  <div className="flex items-center justify-between gap-2 mb-4 min-w-0">
+                    <span className="font-mono text-xs font-bold text-uploom-700 bg-uploom-50 px-2.5 py-0.5 rounded-md shrink-0">
+                      PROJECT {project.number}
+                    </span>
+                    <span className="text-xs font-mono text-gray-500 truncate">
+                      {project.category.split('/')[0]}
+                    </span>
+                  </div>
+
+                  {/* Title */}
+                  <h4 className="text-xl sm:text-2xl font-bold text-gray-950 mb-2 group-hover:text-uploom-900 transition-colors min-w-0">
+                    {project.title}
+                  </h4>
+
+                  {/* Tagline / Description */}
+                  <p className="text-sm text-gray-600 leading-relaxed mb-6 min-w-0">
+                    {project.description}
+                  </p>
+
+                  {/* Technical Visual Representation */}
+                  <div className="mb-6 min-w-0">
+                    {getVisualComponent(project.visualType)}
+                  </div>
+
+                  {/* Engineering Highlights preview */}
+                  <div className="space-y-2 mb-6">
+                    {project.engineeringHighlights.slice(0, 2).map((h, i) => (
+                      <div key={i} className="flex items-start gap-2 text-xs text-gray-700">
+                        <span className="w-1.5 h-1.5 rounded-full bg-uploom-500 shrink-0 mt-1.5" />
+                        <span className="line-clamp-2">{h}</span>
+                      </div>
+                    ))}
+                  </div>
+
+                  {/* Technology Tags */}
+                  <div className="flex flex-wrap content-start gap-1.5 mb-6">
+                    {project.technologies.slice(0, 4).map((tech, tIdx) => (
+                      <span
+                        key={tIdx}
+                        className="px-2.5 py-1 text-[11px] font-mono rounded bg-gray-50 text-gray-700 border border-gray-200 h-fit"
+                      >
+                        {tech}
                       </span>
-                      <span className="text-xs font-mono text-gray-500">
-                        {project.category.split('/')[0]}
-                      </span>
-                    </div>
-
-                    {/* Title & Tagline */}
-                    <h4 className="text-xl sm:text-2xl font-bold text-gray-950 mb-2 group-hover:text-uploom-900 transition-colors">
-                      {project.title}
-                    </h4>
-                    <p className="text-sm text-gray-600 leading-relaxed mb-6">
-                      {project.description}
-                    </p>
-
-                    {/* Technical Visual Representation */}
-                    <div className="mb-6">
-                      {getVisualComponent(project.visualType)}
-                    </div>
-
-                    {/* Engineering Highlights preview */}
-                    <div className="space-y-2 mb-6">
-                      {project.engineeringHighlights.slice(0, 2).map((h, i) => (
-                        <div key={i} className="flex items-start gap-2 text-xs text-gray-700">
-                          <span className="w-1.5 h-1.5 rounded-full bg-uploom-500 shrink-0 mt-1.5" />
-                          <span className="line-clamp-2">{h}</span>
-                        </div>
-                      ))}
-                    </div>
-
-                    {/* Technology Tags */}
-                    <div className="flex flex-wrap gap-1.5 mb-6">
-                      {project.technologies.slice(0, 4).map((tech, tIdx) => (
-                        <span
-                          key={tIdx}
-                          className="px-2.5 py-1 text-[11px] font-mono rounded bg-gray-50 text-gray-700 border border-gray-200"
-                        >
-                          {tech}
-                        </span>
-                      ))}
-                    </div>
+                    ))}
                   </div>
 
                   {/* Card Actions */}
@@ -174,7 +179,7 @@ export const FeaturedProjects: React.FC = () => {
             <h3 className="font-mono text-xs font-bold uppercase tracking-wider text-gray-500">
               Specialized Engineering & Research Initiatives
             </h3>
-            <span className="text-xs font-mono text-gray-400">04 — 08</span>
+            <span className="text-xs font-mono text-gray-400">04 - 08</span>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">

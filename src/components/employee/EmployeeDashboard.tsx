@@ -362,7 +362,7 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
               {employee.fullName || employee.email}
             </h1>
             <p className="text-sm text-gray-600 mt-1">
-              Save leads anytime as drafts — add an email or phone number when submitting for approval.
+              Save leads anytime as drafts. Add an email or phone number when submitting for approval.
             </p>
           </div>
 

@@ -207,7 +207,7 @@ export const OnboardingView: React.FC<OnboardingViewProps> = ({
                   <div>
                     <h2 className="text-sm font-semibold text-gray-950">Reset Password</h2>
                     <p className="text-xs text-gray-500">
-                      Optional — leave blank to keep the password given by your admin.
+                      Optional. Leave blank to keep the password given by your admin.
                     </p>
                   </div>
                   <button

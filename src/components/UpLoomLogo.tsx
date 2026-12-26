@@ -25,7 +25,7 @@ export const UpLoomLogo: React.FC<UpLoomLogoProps> = ({
   const currentSize = sizeMap[size];
 
   return (
-    <div className={`inline-flex items-center gap-2.5 select-none ${className}`}>
+    <div className={`inline-flex items-center gap-2.5 select-none shrink-0 ${className}`}>
       {/* Standalone Stylized U Logo Emblem */}
       {variant !== 'wordmark-only' && (
         <div className="relative flex items-center justify-center shrink-0">
@@ -40,12 +40,12 @@ export const UpLoomLogo: React.FC<UpLoomLogoProps> = ({
 
       {/* UpLoom Wordmark */}
       {variant !== 'symbol-only' && (
-        <div className="flex flex-col min-w-0">
-          <div className="flex items-center">
+        <div className="flex flex-col shrink-0">
+          <div className="flex items-center shrink-0">
             <img
               src="/uploom-wordmark.png"
               alt="UpLoom"
-              className={`${currentSize.wordmark} max-w-[140px] sm:max-w-none w-auto object-contain ${
+              className={`${currentSize.wordmark} max-w-[140px] sm:max-w-none w-auto shrink-0 object-contain ${
                 inverted ? 'brightness-0 invert' : ''
               }`}
               loading="eager"

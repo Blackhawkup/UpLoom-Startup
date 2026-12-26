@@ -73,7 +73,7 @@ export const Capabilities: React.FC = () => {
           <p className="text-base sm:text-lg text-gray-600 leading-relaxed text-pretty">
             UpLoom delivers end-to-end engineering across software, artificial intelligence, and automated operations.
             Whether you need custom software, a management system, conversational voice agents, an automated receptionist,
-            a high-performance website, or dedicated support for an existing solution — we deliver production-ready systems.
+            a high-performance website, or dedicated support for an existing solution, we deliver production-ready systems.
           </p>
         </div>
 
@@ -265,7 +265,7 @@ export const Capabilities: React.FC = () => {
                 Built for businesses, startups, and institutions.
               </h3>
               <p className="text-sm sm:text-base text-gray-300 leading-relaxed">
-                UpLoom welcomes engagements across every operational phase — whether you are building new custom software
+                UpLoom welcomes engagements across every operational phase, whether you are building new custom software
                 from scratch, seeking AI automation and voice agents, needing an automated receptionist, deploying a high-speed website,
                 or looking for dependable engineering support to fix and improve existing systems.
               </p>

@@ -89,8 +89,8 @@ export const TermsOfService: React.FC<LegalPageProps> = ({ onBack }) => {
               4. Scope of Technology Services
             </h2>
             <p>
-              Descriptions of capabilities — including custom software development, AI automation,
-              systems enhancement, deployment infrastructure, and public/private sector solutions —
+              Descriptions of capabilities, including custom software development, AI automation,
+              systems enhancement, deployment infrastructure, and public/private sector solutions,
               are presented as representative illustrations of engineering capabilities. Specific
               milestones, technical deliverables, architectural warranties, and pricing schedules
               are defined exclusively in dedicated engagement documentation.
