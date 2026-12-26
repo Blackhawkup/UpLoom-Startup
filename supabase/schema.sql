@@ -277,3 +277,209 @@ $$;
 
 revoke execute on function public.get_expired_employee_ids() from public, anon, authenticated;
 grant execute on function public.get_expired_employee_ids() to service_role;
+
+
+-- =============================================================================
+-- 7. Interview Time Slots (/timeslot & Admin Interview Slots manager)
+-- Admin manages 30-minute availability slots; candidates view only unbooked
+-- future slots and book atomically via SECURITY DEFINER RPC functions.
+-- =============================================================================
+
+create table if not exists public.interview_slots (
+  id uuid primary key default gen_random_uuid(),
+  slot_date date not null,
+  start_time time not null,
+  starts_at timestamptz not null unique,
+  ends_at timestamptz not null,
+  status text not null default 'available' check (status in ('available', 'booked')),
+  candidate_name text,
+  topic text,
+  candidate_email text,
+  candidate_phone text,
+  booked_at timestamptz,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  constraint interview_slots_unique_date_time unique (slot_date, start_time),
+  constraint interview_slots_duration_30m check (ends_at = starts_at + interval '30 minutes'),
+  constraint interview_slots_aligned_half_hour check (
+    extract(minute from start_time) in (0, 30)
+    and extract(second from start_time) = 0
+  ),
+  constraint interview_slots_booking_fields check (
+    status = 'available'
+    or (
+      nullif(trim(coalesce(candidate_name, '')), '') is not null
+      and nullif(trim(coalesce(topic, '')), '') is not null
+      and nullif(trim(coalesce(candidate_email, '')), '') is not null
+      and nullif(trim(coalesce(candidate_phone, '')), '') is not null
+      and booked_at is not null
+    )
+  ),
+  constraint interview_slots_unbooked_clean check (
+    status = 'booked'
+    or (
+      candidate_name is null
+      and topic is null
+      and candidate_email is null
+      and candidate_phone is null
+      and booked_at is null
+    )
+  )
+);
+
+create index if not exists idx_interview_slots_starts_at
+  on public.interview_slots (starts_at asc);
+
+create index if not exists idx_interview_slots_status_starts_at
+  on public.interview_slots (status, starts_at asc);
+
+drop trigger if exists trg_interview_slots_updated_at on public.interview_slots;
+create trigger trg_interview_slots_updated_at
+  before update on public.interview_slots
+  for each row execute function public.set_updated_at();
+
+alter table public.interview_slots enable row level security;
+
+revoke all on table public.interview_slots from public, anon;
+grant select, insert, update, delete on table public.interview_slots to authenticated;
+
+drop policy if exists "interview_slots_select_admin" on public.interview_slots;
+create policy "interview_slots_select_admin"
+  on public.interview_slots for select
+  to authenticated
+  using (private.is_admin());
+
+drop policy if exists "interview_slots_insert_admin" on public.interview_slots;
+create policy "interview_slots_insert_admin"
+  on public.interview_slots for insert
+  to authenticated
+  with check (private.is_admin());
+
+drop policy if exists "interview_slots_update_admin" on public.interview_slots;
+create policy "interview_slots_update_admin"
+  on public.interview_slots for update
+  to authenticated
+  using (private.is_admin())
+  with check (private.is_admin());
+
+drop policy if exists "interview_slots_delete_admin" on public.interview_slots;
+create policy "interview_slots_delete_admin"
+  on public.interview_slots for delete
+  to authenticated
+  using (private.is_admin());
+
+create or replace function public.get_available_interview_slots()
+returns table (
+  id uuid,
+  slot_date date,
+  start_time time,
+  starts_at timestamptz,
+  ends_at timestamptz
+)
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select s.id, s.slot_date, s.start_time, s.starts_at, s.ends_at
+  from public.interview_slots s
+  where s.status = 'available'
+    and s.starts_at > now()
+  order by s.starts_at asc;
+$$;
+
+revoke all on function public.get_available_interview_slots() from public;
+grant execute on function public.get_available_interview_slots() to anon, authenticated;
+
+create or replace function public.book_interview_slot(
+  p_slot_id uuid,
+  p_name text,
+  p_topic text,
+  p_email text,
+  p_phone text
+)
+returns table (
+  id uuid,
+  slot_date date,
+  start_time time,
+  starts_at timestamptz,
+  ends_at timestamptz,
+  booked_at timestamptz
+)
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_name text := trim(coalesce(p_name, ''));
+  v_topic text := trim(coalesce(p_topic, ''));
+  v_email text := lower(trim(coalesce(p_email, '')));
+  v_phone text := trim(coalesce(p_phone, ''));
+  v_digits text;
+begin
+  if p_slot_id is null then
+    raise exception 'Please select a time slot.' using errcode = '22023';
+  end if;
+
+  if char_length(v_name) < 2 or char_length(v_name) > 100 then
+    raise exception 'Please enter your full name (2-100 characters).' using errcode = '22023';
+  end if;
+
+  if char_length(v_topic) < 2 or char_length(v_topic) > 160 then
+    raise exception 'Please enter the meeting topic (2-160 characters).' using errcode = '22023';
+  end if;
+
+  if char_length(v_email) < 5
+     or char_length(v_email) > 254
+     or v_email like '%..%'
+     or v_email !~* '^[A-Za-z0-9.!#$%&''*+/=?^_`{|}~-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}$' then
+    raise exception 'Please enter a valid email address.' using errcode = '22023';
+  end if;
+
+  if v_phone = '' or v_phone !~ '^\+?[\d\s()-]+$' then
+    raise exception 'Please enter a valid phone number.' using errcode = '22023';
+  end if;
+
+  v_digits := regexp_replace(v_phone, '\D', '', 'g');
+
+  if v_digits ~ '^(\d)\1+$' then
+    raise exception 'Please enter a real phone number.' using errcode = '22023';
+  end if;
+
+  if v_phone like '+91%' or (char_length(v_digits) = 12 and v_digits like '91%') then
+    if substring(v_digits from 3) !~ '^[6-9]\d{9}$' then
+      raise exception 'Please enter a valid 10-digit Indian mobile number.' using errcode = '22023';
+    end if;
+  elsif char_length(v_digits) = 10 and v_phone not like '+%' then
+    if v_digits !~ '^[6-9]\d{9}$' then
+      raise exception 'Please enter a valid 10-digit mobile number.' using errcode = '22023';
+    end if;
+  elsif v_phone like '+%' then
+    if char_length(v_digits) < 8 or char_length(v_digits) > 15 then
+      raise exception 'Please enter a valid phone number with country code.' using errcode = '22023';
+    end if;
+  else
+    raise exception 'Please enter a valid 10-digit mobile number or international number with country code.' using errcode = '22023';
+  end if;
+
+  return query
+  update public.interview_slots as s
+  set status = 'booked',
+      candidate_name = v_name,
+      topic = v_topic,
+      candidate_email = v_email,
+      candidate_phone = v_phone,
+      booked_at = now()
+  where s.id = p_slot_id
+    and s.status = 'available'
+    and s.starts_at > now()
+  returning s.id, s.slot_date, s.start_time, s.starts_at, s.ends_at, s.booked_at;
+
+  if not found then
+    raise exception 'This time slot is no longer available. Please choose another slot.' using errcode = 'P0001';
+  end if;
+end;
+$$;
+
+revoke all on function public.book_interview_slot(uuid, text, text, text, text) from public;
+grant execute on function public.book_interview_slot(uuid, text, text, text, text) to anon, authenticated;

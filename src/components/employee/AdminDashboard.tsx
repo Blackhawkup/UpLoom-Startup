@@ -22,6 +22,7 @@ import {
   XCircle,
   Wallet,
   Calendar,
+  CalendarClock,
   ChevronRight,
   FileText,
 } from 'lucide-react';
@@ -53,6 +54,8 @@ import {
 } from '../../utils/crypto';
 import { UpLoomLogo } from '../UpLoomLogo';
 import { ConfirmDialog, CopyButton, LeadStatusBadge, PortalModal } from './StatusBadge';
+import { InterviewSlotsPanel } from './InterviewSlotsPanel';
+import { sbAdminFetchAllInterviewSlots } from '../../services/timeslotStore';
 
 interface AdminDashboardProps {
   store: EmployeeStoreData;
@@ -61,7 +64,7 @@ interface AdminDashboardProps {
   onBackToSite: () => void;
 }
 
-type AdminTab = 'employees' | 'pending' | 'leads' | 'archived';
+type AdminTab = 'employees' | 'pending' | 'leads' | 'interviews' | 'archived';
 
 export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   store,
@@ -107,6 +110,22 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [removeEmpTarget, setRemoveEmpTarget] = useState<EmployeeRecord | null>(null);
   const [purgeEmpTarget, setPurgeEmpTarget] = useState<EmployeeRecord | null>(null);
   const [actionBusy, setActionBusy] = useState(false);
+  const [upcomingBookedCount, setUpcomingBookedCount] = useState<number>(0);
+
+  React.useEffect(() => {
+    let active = true;
+    sbAdminFetchAllInterviewSlots().then((res) => {
+      if (!active || !res.ok) return;
+      const nowMs = Date.now();
+      setUpcomingBookedCount(
+        res.slots.filter((s) => s.status === 'booked' && new Date(s.endsAt).getTime() > nowMs)
+          .length
+      );
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const showToast = (msg: string) => {
     setToast(msg);
@@ -960,6 +979,29 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 </button>
                 <button
                   type="button"
+                  onClick={() => setActiveTab('interviews')}
+                  className={`inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold rounded-full transition-colors ${
+                    activeTab === 'interviews'
+                      ? 'bg-slate-950 text-white'
+                      : 'text-gray-600 hover:text-gray-950 hover:bg-gray-100'
+                  }`}
+                >
+                  <CalendarClock className="w-4 h-4" />
+                  <span>Meeting Slots</span>
+                  {upcomingBookedCount > 0 && (
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[11px] font-mono font-bold ${
+                        activeTab === 'interviews'
+                          ? 'bg-uploom-400 text-slate-950'
+                          : 'bg-uploom-100 text-uploom-800'
+                      }`}
+                    >
+                      {upcomingBookedCount}
+                    </span>
+                  )}
+                </button>
+                <button
+                  type="button"
                   onClick={() => setActiveTab('archived')}
                   className={`inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold rounded-full transition-colors ${
                     activeTab === 'archived'
@@ -1213,7 +1255,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               </section>
             )}
 
-            {/* Tab 4: Archived Employees (90-Day Retention) */}
+            {/* Tab 4: Meeting Slots */}
+            {activeTab === 'interviews' && (
+              <InterviewSlotsPanel
+                onShowToast={showToast}
+                onUpcomingBookedCountChange={setUpcomingBookedCount}
+              />
+            )}
+
+            {/* Tab 5: Archived Employees (90-Day Retention) */}
             {activeTab === 'archived' && (
               <section className="space-y-4">
                 <div>

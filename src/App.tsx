@@ -10,10 +10,16 @@ import { Footer } from './components/Footer';
 import { PrivacyPolicy } from './components/PrivacyPolicy';
 import { TermsOfService } from './components/TermsOfService';
 import { EmployeePortal } from './components/employee/EmployeePortal';
+import { TimeslotBookingPage } from './components/timeslot/TimeslotBookingPage';
 
 const normalizePath = (pathname: string): string => {
   const trimmed = pathname.length > 1 ? pathname.replace(/\/+$/, '') : pathname;
-  if (trimmed === '/privacy-policy' || trimmed === '/terms-of-service' || trimmed === '/employee') {
+  if (
+    trimmed === '/privacy-policy' ||
+    trimmed === '/terms-of-service' ||
+    trimmed === '/employee' ||
+    trimmed === '/timeslot'
+  ) {
     return trimmed;
   }
   return '/';
@@ -43,6 +49,10 @@ export const App: React.FC = () => {
 
   if (currentPath === '/employee') {
     return <EmployeePortal onBackToSite={() => navigateTo('/')} />;
+  }
+
+  if (currentPath === '/timeslot') {
+    return <TimeslotBookingPage onBackToSite={() => navigateTo('/')} />;
   }
 
   return (
