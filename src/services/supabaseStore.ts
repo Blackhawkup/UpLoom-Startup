@@ -96,30 +96,50 @@ async function callAdminEdgeFunction<T>(
   body: Record<string, unknown>
 ): Promise<{ ok: true; data: T } | { ok: false; error: string }> {
   const client = requireClient();
-  const {
-    data: { session },
-  } = await client.auth.getSession();
-
-  if (!session?.access_token) {
-    return { ok: false, error: 'Your admin session has expired. Please sign in again.' };
-  }
-
   const baseUrl = import.meta.env.VITE_SUPABASE_URL;
   const anonKey = import.meta.env.VITE_SUPABASE_ANON_KEY;
   if (!baseUrl || !anonKey) {
     return { ok: false, error: 'Supabase environment variables are missing.' };
   }
 
-  try {
-    const res = await fetch(`${baseUrl}/functions/v1/admin-employees`, {
+  const getToken = async (forceRefresh = false): Promise<string | null> => {
+    if (forceRefresh) {
+      const { data } = await client.auth.refreshSession();
+      return data.session?.access_token || null;
+    }
+    const {
+      data: { session },
+    } = await client.auth.getSession();
+    return session?.access_token || null;
+  };
+
+  let token = await getToken(false);
+  if (!token) {
+    token = await getToken(true);
+  }
+  if (!token) {
+    return { ok: false, error: 'Your admin session has expired. Please sign in again.' };
+  }
+
+  const send = (accessToken: string) =>
+    fetch(`${baseUrl}/functions/v1/admin-employees`, {
       method,
       headers: {
-        Authorization: `Bearer ${session.access_token}`,
+        Authorization: `Bearer ${accessToken}`,
         apikey: anonKey,
         'Content-Type': 'application/json',
       },
       body: JSON.stringify(body),
     });
+
+  try {
+    let res = await send(token);
+    if (res.status === 401) {
+      const refreshedToken = await getToken(true);
+      if (refreshedToken) {
+        res = await send(refreshedToken);
+      }
+    }
 
     if (res.status === 404) {
       return {
@@ -334,7 +354,7 @@ export async function sbSignIn(
 
 export async function sbSignOut(): Promise<void> {
   const client = requireClient();
-  await client.auth.signOut();
+  await client.auth.signOut({ scope: 'local' });
 }
 
 export async function sbCreateEmployee(
