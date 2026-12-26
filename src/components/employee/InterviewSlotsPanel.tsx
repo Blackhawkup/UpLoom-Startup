@@ -41,6 +41,7 @@ import { ConfirmDialog, CopyButton, PortalModal } from './StatusBadge';
 interface InterviewSlotsPanelProps {
   onShowToast: (msg: string) => void;
   onUpcomingBookedCountChange?: (count: number) => void;
+  onUpcomingOpenCountChange?: (count: number) => void;
 }
 
 type BookingFilter = 'upcoming' | 'all' | 'past';
@@ -48,6 +49,7 @@ type BookingFilter = 'upcoming' | 'all' | 'past';
 export const InterviewSlotsPanel: React.FC<InterviewSlotsPanelProps> = ({
   onShowToast,
   onUpcomingBookedCountChange,
+  onUpcomingOpenCountChange,
 }) => {
   const todayKey = useMemo(() => getTodayISTDateKey(), []);
   const [slots, setSlots] = useState<InterviewSlot[]>([]);
@@ -106,13 +108,20 @@ export const InterviewSlotsPanel: React.FC<InterviewSlotsPanelProps> = ({
   }, [loadSlots]);
 
   useEffect(() => {
-    if (!onUpcomingBookedCountChange) return;
     const nowMs = Date.now();
-    const upcomingBooked = slots.filter(
-      (s) => s.status === 'booked' && new Date(s.endsAt).getTime() > nowMs
-    ).length;
-    onUpcomingBookedCountChange(upcomingBooked);
-  }, [slots, onUpcomingBookedCountChange]);
+    if (onUpcomingBookedCountChange) {
+      const upcomingBooked = slots.filter(
+        (s) => s.status === 'booked' && new Date(s.endsAt).getTime() > nowMs
+      ).length;
+      onUpcomingBookedCountChange(upcomingBooked);
+    }
+    if (onUpcomingOpenCountChange) {
+      const upcomingOpen = slots.filter(
+        (s) => s.status === 'available' && new Date(s.startsAt).getTime() > nowMs
+      ).length;
+      onUpcomingOpenCountChange(upcomingOpen);
+    }
+  }, [slots, onUpcomingBookedCountChange, onUpcomingOpenCountChange]);
 
   const upcomingDateKeys = useMemo(
     () => Array.from({ length: 14 }, (_, i) => addDaysToDateKey(todayKey, i)),

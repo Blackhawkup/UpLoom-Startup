@@ -72,7 +72,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   onLogout,
   onBackToSite,
 }) => {
-  const [activeTab, setActiveTab] = useState<AdminTab>('employees');
+  const [activeTab, setActiveTab] = useState<AdminTab>(() => {
+    const tab = new URLSearchParams(window.location.search).get('tab');
+    if (tab === 'meetings' || tab === 'timeslot' || tab === 'interviews') return 'interviews';
+    return 'employees';
+  });
   const [selectedEmployeeId, setSelectedEmployeeId] = useState<string | null>(null);
   const [employeeSearch, setEmployeeSearch] = useState('');
   const [leadFilter, setLeadFilter] = useState<'all' | LeadStatus>('all');
@@ -111,6 +115,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [purgeEmpTarget, setPurgeEmpTarget] = useState<EmployeeRecord | null>(null);
   const [actionBusy, setActionBusy] = useState(false);
   const [upcomingBookedCount, setUpcomingBookedCount] = useState<number>(0);
+  const [upcomingOpenCount, setUpcomingOpenCount] = useState<number>(0);
 
   React.useEffect(() => {
     let active = true;
@@ -121,11 +126,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         res.slots.filter((s) => s.status === 'booked' && new Date(s.endsAt).getTime() > nowMs)
           .length
       );
+      setUpcomingOpenCount(
+        res.slots.filter((s) => s.status === 'available' && new Date(s.startsAt).getTime() > nowMs)
+          .length
+      );
     });
     return () => {
       active = false;
     };
-  }, []);
+  }, [activeTab]);
 
   const showToast = (msg: string) => {
     setToast(msg);
@@ -406,6 +415,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     setActiveTab('pending');
   };
 
+  const openMeetingSlots = () => {
+    setSelectedEmployeeId(null);
+    setActiveTab('interviews');
+  };
+
   const renderLeadCard = (lead: LeadRecord, showEmployee: boolean) => {
     const emp = employeeMap.get(lead.employeeId);
     const title = lead.clientName || lead.companyName || 'Untitled Lead';
@@ -604,6 +618,30 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           <div className="flex items-center gap-2 sm:gap-3 shrink-0">
             <button
               type="button"
+              onClick={openMeetingSlots}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs sm:text-sm font-semibold rounded-lg transition-colors ${
+                activeTab === 'interviews' && !selectedEmployeeId
+                  ? 'bg-slate-950 text-white'
+                  : 'text-uploom-900 bg-uploom-50 border border-uploom-200 hover:bg-uploom-100'
+              }`}
+            >
+              <CalendarClock className="w-4 h-4 shrink-0" />
+              <span className="hidden sm:inline">Meeting Slots</span>
+              <span className="sm:hidden">Slots</span>
+              {upcomingBookedCount > 0 && (
+                <span
+                  className={`px-1.5 py-0.2 rounded-full text-[10px] font-mono font-bold ${
+                    activeTab === 'interviews' && !selectedEmployeeId
+                      ? 'bg-uploom-400 text-slate-950'
+                      : 'bg-slate-950 text-white'
+                  }`}
+                >
+                  {upcomingBookedCount}
+                </span>
+              )}
+            </button>
+            <button
+              type="button"
               onClick={onBackToSite}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs sm:text-sm font-medium text-gray-600 hover:text-gray-950 hover:bg-gray-100 rounded-lg transition-colors"
             >
@@ -632,53 +670,94 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           </div>
         )}
 
-        {/* Top Highlighted Pending Approval Banner (Always Visible!) */}
-        <button
-          type="button"
-          onClick={openPendingQueue}
-          className={`w-full text-left rounded-2xl p-5 sm:p-6 border transition-all duration-200 flex flex-col sm:flex-row sm:items-center justify-between gap-4 group cursor-pointer ${
-            pendingLeads.length > 0
-              ? 'bg-gradient-to-r from-amber-50 via-white to-uploom-50/40 border-amber-300/90 hover:border-amber-400 shadow-card hover:shadow-card-hover'
-              : 'bg-white border-gray-200/90 hover:border-uploom-300 shadow-subtle'
-          }`}
-        >
-          <div className="flex items-start sm:items-center gap-4">
-            <div
-              className={`w-12 h-12 rounded-2xl flex items-center justify-center shrink-0 ${
-                pendingLeads.length > 0
-                  ? 'bg-amber-100 text-amber-700'
-                  : 'bg-uploom-50 text-uploom-600'
-              }`}
-            >
-              <Clock className="w-6 h-6" />
-            </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <span className="font-mono text-[10px] sm:text-xs font-semibold uppercase tracking-wider text-gray-500">
-                  Pending Approval Queue
-                </span>
-                {pendingLeads.length > 0 && (
-                  <span className="inline-flex h-2 w-2 rounded-full bg-amber-500 animate-pulse" />
-                )}
+        {/* Top Quick-Access Action Banners (Always Visible Above the Fold) */}
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          <button
+            type="button"
+            onClick={openPendingQueue}
+            className={`w-full text-left rounded-2xl p-5 border transition-all duration-200 flex flex-col sm:flex-row sm:items-center justify-between gap-4 group cursor-pointer ${
+              pendingLeads.length > 0
+                ? 'bg-gradient-to-r from-amber-50 via-white to-amber-50/40 border-amber-300/90 hover:border-amber-400 shadow-card hover:shadow-card-hover'
+                : 'bg-white border-gray-200/90 hover:border-uploom-300 shadow-subtle'
+            }`}
+          >
+            <div className="flex items-start sm:items-center gap-3.5 min-w-0">
+              <div
+                className={`w-11 h-11 rounded-2xl flex items-center justify-center shrink-0 ${
+                  pendingLeads.length > 0
+                    ? 'bg-amber-100 text-amber-700'
+                    : 'bg-gray-100 text-gray-600'
+                }`}
+              >
+                <Clock className="w-5 h-5" />
               </div>
-              <div className="flex flex-wrap items-baseline gap-2.5 mt-0.5">
-                <span className="text-2xl sm:text-3xl font-bold tracking-tight text-gray-950 font-mono">
-                  {pendingLeads.length}
-                </span>
-                <span className="text-sm sm:text-base font-medium text-gray-700">
-                  {pendingLeads.length === 1
-                    ? 'lead waiting for your review'
-                    : 'leads waiting for your review'}
-                </span>
+              <div className="min-w-0">
+                <div className="flex items-center gap-2">
+                  <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-gray-500">
+                    Pending Approval Queue
+                  </span>
+                  {pendingLeads.length > 0 && (
+                    <span className="inline-flex h-2 w-2 rounded-full bg-amber-500 animate-pulse" />
+                  )}
+                </div>
+                <div className="flex flex-wrap items-baseline gap-2 mt-0.5">
+                  <span className="text-2xl font-bold tracking-tight text-gray-950 font-mono">
+                    {pendingLeads.length}
+                  </span>
+                  <span className="text-sm font-medium text-gray-700">
+                    {pendingLeads.length === 1
+                      ? 'lead waiting for review'
+                      : 'leads waiting for review'}
+                  </span>
+                </div>
               </div>
             </div>
-          </div>
 
-          <div className="inline-flex items-center gap-2 px-4 py-2.5 rounded-full bg-slate-950 text-white text-xs sm:text-sm font-semibold group-hover:bg-uploom-600 transition-colors self-start sm:self-center shrink-0">
-            <span>{pendingLeads.length > 0 ? 'Review Pending Leads' : 'Open Approval Queue'}</span>
-            <ArrowRight className="w-4 h-4 transition-transform group-hover:translate-x-0.5" />
-          </div>
-        </button>
+            <div className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-slate-950 text-white text-xs font-semibold group-hover:bg-uploom-600 transition-colors self-start sm:self-center shrink-0">
+              <span>{pendingLeads.length > 0 ? 'Review Leads' : 'Open Queue'}</span>
+              <ArrowRight className="w-3.5 h-3.5 transition-transform group-hover:translate-x-0.5" />
+            </div>
+          </button>
+
+          <button
+            type="button"
+            onClick={openMeetingSlots}
+            className={`w-full text-left rounded-2xl p-5 border transition-all duration-200 flex flex-col sm:flex-row sm:items-center justify-between gap-4 group cursor-pointer ${
+              activeTab === 'interviews' && !selectedEmployeeId
+                ? 'bg-gradient-to-r from-uploom-50 via-white to-uploom-50/40 border-uploom-400 shadow-card'
+                : 'bg-gradient-to-r from-uploom-50/60 via-white to-white border-uploom-200/90 hover:border-uploom-400 shadow-subtle hover:shadow-card'
+            }`}
+          >
+            <div className="flex items-start sm:items-center gap-3.5 min-w-0">
+              <div className="w-11 h-11 rounded-2xl bg-uploom-100 text-uploom-700 flex items-center justify-center shrink-0">
+                <CalendarClock className="w-5 h-5" />
+              </div>
+              <div className="min-w-0">
+                <div className="flex items-center gap-2">
+                  <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-uploom-800">
+                    Meeting Slots · /timeslot
+                  </span>
+                  {upcomingBookedCount > 0 && (
+                    <span className="inline-flex h-2 w-2 rounded-full bg-uploom-500 animate-pulse" />
+                  )}
+                </div>
+                <div className="flex flex-wrap items-baseline gap-2 mt-0.5">
+                  <span className="text-2xl font-bold tracking-tight text-gray-950 font-mono">
+                    {upcomingBookedCount}
+                  </span>
+                  <span className="text-sm font-medium text-gray-700">
+                    booked · <span className="font-mono font-semibold text-uploom-800">{upcomingOpenCount}</span> open
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            <div className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-uploom-500 text-slate-950 text-xs font-semibold group-hover:bg-uploom-400 transition-colors self-start sm:self-center shrink-0">
+              <span>Manage Slots</span>
+              <ArrowRight className="w-3.5 h-3.5 transition-transform group-hover:translate-x-0.5" />
+            </div>
+          </button>
+        </div>
 
         {/* Overview Metrics Row */}
         <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-3 sm:gap-4">
@@ -1260,6 +1339,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               <InterviewSlotsPanel
                 onShowToast={showToast}
                 onUpcomingBookedCountChange={setUpcomingBookedCount}
+                onUpcomingOpenCountChange={setUpcomingOpenCount}
               />
             )}
 
