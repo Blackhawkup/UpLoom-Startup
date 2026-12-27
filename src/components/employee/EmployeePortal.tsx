@@ -11,6 +11,7 @@ import { LoginView } from './LoginView';
 import { OnboardingView } from './OnboardingView';
 import { AdminDashboard } from './AdminDashboard';
 import { EmployeeDashboard } from './EmployeeDashboard';
+import { ManagerDashboard } from './ManagerDashboard';
 
 interface EmployeePortalProps {
   onBackToSite: () => void;
@@ -109,6 +110,55 @@ export const EmployeePortal: React.FC<EmployeePortalProps> = ({ onBackToSite }) 
   if (session.role === 'admin') {
     return (
       <AdminDashboard
+        store={store}
+        onStoreChange={setStore}
+        onLogout={() => {
+          void handleLogout();
+        }}
+        onBackToSite={onBackToSite}
+      />
+    );
+  }
+
+  if (session.role === 'manager') {
+    const currentManager = store.managers.find(
+      (mgr) => mgr.id === session.id && !mgr.deletedAt
+    );
+
+    if (!currentManager) {
+      return (
+        <LoginView
+          onLogin={handleLogin}
+          onBackToSite={onBackToSite}
+          modeNotice="Your manager account is inactive or could not be loaded."
+        />
+      );
+    }
+
+    if (currentManager.needsOnboarding) {
+      return (
+        <OnboardingView
+          employee={currentManager}
+          onLogout={() => {
+            void handleLogout();
+          }}
+          onComplete={async (payload) => {
+            const res = await sbUpdateEmployeeProfile(currentManager.id, {
+              ...payload,
+              completeOnboarding: true,
+            });
+            if (!res.ok) return res.error;
+            setStore(res.store);
+            setSession({ ...session, email: res.employee.email });
+            return null;
+          }}
+        />
+      );
+    }
+
+    return (
+      <ManagerDashboard
+        manager={currentManager}
         store={store}
         onStoreChange={setStore}
         onLogout={() => {

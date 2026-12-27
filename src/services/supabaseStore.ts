@@ -12,7 +12,7 @@ import { supabase } from './supabaseClient';
 interface DbProfileRow {
   id: string;
   email: string;
-  role: 'admin' | 'employee';
+  role: 'admin' | 'manager' | 'employee';
   department: 'Sales';
   full_name: string;
   phone: string;
@@ -49,7 +49,7 @@ function mapProfile(row: DbProfileRow): EmployeeRecord {
     id: row.id,
     email: row.email,
     passwordHash: '',
-    role: 'employee',
+    role: row.role === 'manager' ? 'manager' : 'employee',
     department: row.department,
     fullName: row.full_name,
     phone: row.phone,
@@ -171,7 +171,7 @@ function isValidUuid(id: string): boolean {
   return UUID_RE.test(id.trim());
 }
 
-async function fetchAllEmployees(): Promise<DbProfileRow[]> {
+async function fetchAllStaff(): Promise<DbProfileRow[]> {
   const client = requireClient();
   const rows: DbProfileRow[] = [];
 
@@ -181,15 +181,15 @@ async function fetchAllEmployees(): Promise<DbProfileRow[]> {
     const { data, error } = await client
       .from('profiles')
       .select('*')
-      .eq('role', 'employee')
+      .in('role', ['employee', 'manager'])
       .order('created_at', { ascending: false })
       .range(from, to);
 
     if (error) {
-      throw new Error(`Failed to load employees: ${error.message}`);
+      throw new Error(`Failed to load team accounts: ${error.message}`);
     }
     if (!data) {
-      throw new Error('Failed to load employees: empty response.');
+      throw new Error('Failed to load team accounts: empty response.');
     }
     rows.push(...(data as DbProfileRow[]));
     if (data.length < PAGE_SIZE) break;
@@ -258,7 +258,9 @@ export async function sbFetchStoreForUser(userId: string): Promise<{
   };
 
   if (row.role === 'admin') {
-    const [empRows, leadRows] = await Promise.all([fetchAllEmployees(), fetchAllLeads()]);
+    const [staffRows, leadRows] = await Promise.all([fetchAllStaff(), fetchAllLeads()]);
+    const employees = staffRows.filter((p) => p.role === 'employee').map(mapProfile);
+    const managers = staffRows.filter((p) => p.role === 'manager').map(mapProfile);
 
     return {
       session,
@@ -271,8 +273,28 @@ export async function sbFetchStoreForUser(userId: string): Promise<{
           role: 'admin',
           fullName: row.full_name || 'Admin',
         },
-        employees: empRows.map(mapProfile),
+        employees,
+        managers,
         leads: leadRows.map(mapLead),
+      },
+    };
+  }
+
+  if (row.role === 'manager') {
+    return {
+      session,
+      store: {
+        version: 2,
+        admin: {
+          id: 'admin',
+          email: '',
+          passwordHash: '',
+          role: 'admin',
+          fullName: 'Admin',
+        },
+        employees: [],
+        managers: [mapProfile(row)],
+        leads: [],
       },
     };
   }
@@ -291,6 +313,7 @@ export async function sbFetchStoreForUser(userId: string): Promise<{
         fullName: 'Admin',
       },
       employees: [mapProfile(row)],
+      managers: [],
       leads: leadRows.map(mapLead),
     },
   };
@@ -371,6 +394,7 @@ export async function sbCreateEmployee(
   const res = await callAdminEdgeFunction<{ employee: DbProfileRow }>('POST', {
     email,
     password: input.password,
+    role: input.role || 'employee',
     department: input.department || 'Sales',
   });
   if (!res.ok) return res;

@@ -1,4 +1,4 @@
-export type AccountRole = 'admin' | 'employee';
+export type AccountRole = 'admin' | 'manager' | 'employee';
 
 export type EmployeeDepartment = 'Sales';
 
@@ -16,7 +16,7 @@ export interface EmployeeRecord {
   id: string;
   email: string;
   passwordHash: string;
-  role: 'employee';
+  role: 'employee' | 'manager';
   department: EmployeeDepartment;
   fullName: string;
   phone: string;
@@ -52,6 +52,7 @@ export interface EmployeeStoreData {
   version: number;
   admin: AdminAccount;
   employees: EmployeeRecord[];
+  managers: EmployeeRecord[];
   leads: LeadRecord[];
 }
 
@@ -75,6 +76,7 @@ export interface EmployeeStats {
 export interface CreateEmployeeInput {
   email: string;
   password: string;
+  role?: 'employee' | 'manager';
   department: EmployeeDepartment;
   fullName?: string;
   phone?: string;

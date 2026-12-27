@@ -13,6 +13,8 @@ import {
   Trash2,
   User,
   RotateCcw,
+  Send,
+  ShieldCheck,
 } from 'lucide-react';
 import { InterviewSlot } from '../../types/timeslot';
 import {
@@ -42,6 +44,15 @@ interface InterviewSlotsPanelProps {
   onShowToast: (msg: string) => void;
   onUpcomingBookedCountChange?: (count: number) => void;
   onUpcomingOpenCountChange?: (count: number) => void;
+  onSlotsLoaded?: (slots: InterviewSlot[]) => void;
+  onSendInfoForSlot?: (slot: InterviewSlot) => void;
+}
+
+function getCreatorShortName(name: string | null | undefined): string {
+  const clean = (name || '').trim();
+  if (!clean) return 'Unknown';
+  if (clean.includes('@')) return clean.split('@')[0];
+  return clean.split(/\s+/)[0];
 }
 
 type BookingFilter = 'upcoming' | 'all' | 'past';
@@ -50,6 +61,8 @@ export const InterviewSlotsPanel: React.FC<InterviewSlotsPanelProps> = ({
   onShowToast,
   onUpcomingBookedCountChange,
   onUpcomingOpenCountChange,
+  onSlotsLoaded,
+  onSendInfoForSlot,
 }) => {
   const todayKey = useMemo(() => getTodayISTDateKey(), []);
   const [slots, setSlots] = useState<InterviewSlot[]>([]);
@@ -121,7 +134,10 @@ export const InterviewSlotsPanel: React.FC<InterviewSlotsPanelProps> = ({
       ).length;
       onUpcomingOpenCountChange(upcomingOpen);
     }
-  }, [slots, onUpcomingBookedCountChange, onUpcomingOpenCountChange]);
+    if (onSlotsLoaded) {
+      onSlotsLoaded(slots);
+    }
+  }, [slots, onUpcomingBookedCountChange, onUpcomingOpenCountChange, onSlotsLoaded]);
 
   const upcomingDateKeys = useMemo(
     () => Array.from({ length: 14 }, (_, i) => addDaysToDateKey(todayKey, i)),
@@ -345,6 +361,22 @@ export const InterviewSlotsPanel: React.FC<InterviewSlotsPanelProps> = ({
                   Completed / Past
                 </span>
               )}
+              {slot.createdByName && (
+                <span
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full font-mono text-[10px] font-semibold border ${
+                    slot.createdByRole === 'admin'
+                      ? 'bg-slate-50 text-slate-700 border-slate-200'
+                      : 'bg-indigo-50 text-indigo-800 border-indigo-200'
+                  }`}
+                  title={`Slot opened by ${slot.createdByName} (${slot.createdByRole || 'staff'})`}
+                >
+                  <ShieldCheck className="w-3 h-3 shrink-0" />
+                  <span>
+                    Opened by {slot.createdByName}
+                    {slot.createdByRole ? ` · ${slot.createdByRole === 'admin' ? 'Admin' : 'Manager'}` : ''}
+                  </span>
+                </span>
+              )}
             </div>
 
             <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
@@ -386,6 +418,16 @@ export const InterviewSlotsPanel: React.FC<InterviewSlotsPanelProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {onSendInfoForSlot && (
+              <button
+                type="button"
+                onClick={() => onSendInfoForSlot(slot)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-indigo-800 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 rounded-xl transition-colors"
+              >
+                <Send className="w-3.5 h-3.5" />
+                <span>Send Info to Admin</span>
+              </button>
+            )}
             {!isPast && (
               <button
                 type="button"
@@ -747,12 +789,23 @@ export const InterviewSlotsPanel: React.FC<InterviewSlotsPanelProps> = ({
                   key={timeHHMM}
                   type="button"
                   onClick={() => setDetailSlot(slot)}
+                  title={
+                    slot.createdByName
+                      ? `Booked by ${slot.candidateName} · Opened by ${slot.createdByName} (${slot.createdByRole === 'admin' ? 'Admin' : 'Manager'})`
+                      : `Booked by ${slot.candidateName}`
+                  }
                   className="p-2.5 rounded-xl bg-slate-950 border border-slate-950 text-white text-left hover:bg-slate-800 transition-colors"
                 >
                   <p className="font-mono text-xs font-bold">{formatTime12h(timeHHMM)}</p>
                   <p className="text-[11px] text-uploom-300 font-semibold truncate mt-0.5">
                     {slot.candidateName}
                   </p>
+                  {slot.createdByName && (
+                    <p className="text-[9px] font-mono text-slate-400 truncate mt-0.5">
+                      by {getCreatorShortName(slot.createdByName)}
+                      {slot.createdByRole === 'admin' ? ' (A)' : slot.createdByRole === 'manager' ? ' (M)' : ''}
+                    </p>
+                  )}
                 </button>
               );
             }
@@ -764,6 +817,11 @@ export const InterviewSlotsPanel: React.FC<InterviewSlotsPanelProps> = ({
                   type="button"
                   disabled={isBusy || bulkBusy}
                   onClick={() => void handleSlotClick(timeHHMM)}
+                  title={
+                    slot.createdByName
+                      ? `Opened by ${slot.createdByName} (${slot.createdByRole === 'admin' ? 'Admin' : 'Manager'})`
+                      : 'Available for booking'
+                  }
                   className="p-2.5 rounded-xl bg-uploom-50 border-2 border-uploom-400 text-uploom-950 text-left hover:bg-uploom-100 disabled:opacity-60 transition-all"
                 >
                   <div className="flex items-center justify-between gap-1">
@@ -773,6 +831,12 @@ export const InterviewSlotsPanel: React.FC<InterviewSlotsPanelProps> = ({
                   <p className="text-[10px] font-mono uppercase tracking-wider text-uploom-800 mt-0.5">
                     {isPast ? 'Expired' : 'Available'}
                   </p>
+                  {slot.createdByName && (
+                    <p className="text-[9px] font-mono text-uploom-700/80 truncate mt-0.5">
+                      by {getCreatorShortName(slot.createdByName)}
+                      {slot.createdByRole === 'admin' ? ' (A)' : slot.createdByRole === 'manager' ? ' (M)' : ''}
+                    </p>
+                  )}
                 </button>
               );
             }
@@ -857,6 +921,27 @@ export const InterviewSlotsPanel: React.FC<InterviewSlotsPanelProps> = ({
                   )}
                 </div>
               </div>
+              {detailSlot.createdByName && (
+                <div className="pt-1 border-t border-gray-100 flex items-center justify-between gap-2 text-xs">
+                  <span className="font-mono uppercase tracking-wider text-gray-400 font-semibold">
+                    Slot Opened By
+                  </span>
+                  <span className="inline-flex items-center gap-1.5 font-semibold text-gray-800">
+                    <span>{detailSlot.createdByName}</span>
+                    {detailSlot.createdByRole && (
+                      <span
+                        className={`px-2 py-0.5 rounded-full font-mono text-[10px] uppercase border ${
+                          detailSlot.createdByRole === 'admin'
+                            ? 'bg-slate-50 text-slate-700 border-slate-200'
+                            : 'bg-indigo-50 text-indigo-800 border-indigo-200'
+                        }`}
+                      >
+                        {detailSlot.createdByRole === 'admin' ? 'Admin' : 'Manager'}
+                      </span>
+                    )}
+                  </span>
+                </div>
+              )}
               {detailSlot.bookedAt && (
                 <p className="text-[11px] font-mono text-gray-400 pt-1 border-t border-gray-100">
                   Booked on {formatDateTime(detailSlot.bookedAt)}
@@ -870,6 +955,20 @@ export const InterviewSlotsPanel: React.FC<InterviewSlotsPanelProps> = ({
                 text={`Meeting: ${detailSlot.candidateName}\nTopic: ${detailSlot.topic}\nDate: ${formatDateKey(detailSlot.slotDate)}\nTime: ${formatSlotRange(detailSlot.startTime)} IST\nEmail: ${detailSlot.candidateEmail}\nPhone: ${detailSlot.candidatePhone}`}
               />
               <div className="flex flex-wrap items-center gap-2">
+                {onSendInfoForSlot && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const target = detailSlot;
+                      setDetailSlot(null);
+                      onSendInfoForSlot(target);
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-indigo-800 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 rounded-xl transition-colors"
+                  >
+                    <Send className="w-3.5 h-3.5" />
+                    <span>Send Info</span>
+                  </button>
+                )}
                 {new Date(detailSlot.endsAt).getTime() > nowMs && (
                   <button
                     type="button"

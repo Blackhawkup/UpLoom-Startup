@@ -25,6 +25,8 @@ import {
   CalendarClock,
   ChevronRight,
   FileText,
+  MessageSquare,
+  ShieldCheck,
 } from 'lucide-react';
 import {
   EmployeeDepartment,
@@ -55,7 +57,12 @@ import {
 import { UpLoomLogo } from '../UpLoomLogo';
 import { ConfirmDialog, CopyButton, LeadStatusBadge, PortalModal } from './StatusBadge';
 import { InterviewSlotsPanel } from './InterviewSlotsPanel';
-import { sbAdminFetchAllInterviewSlots } from '../../services/timeslotStore';
+import { InterviewNotesPanel } from './InterviewNotesPanel';
+import { InterviewSlot } from '../../types/timeslot';
+import {
+  sbAdminFetchAllInterviewSlots,
+  sbFetchInterviewNotes,
+} from '../../services/timeslotStore';
 
 interface AdminDashboardProps {
   store: EmployeeStoreData;
@@ -64,7 +71,7 @@ interface AdminDashboardProps {
   onBackToSite: () => void;
 }
 
-type AdminTab = 'employees' | 'pending' | 'leads' | 'interviews' | 'archived';
+type AdminTab = 'employees' | 'managers' | 'pending' | 'leads' | 'interviews' | 'archived';
 
 export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   store,
@@ -83,8 +90,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [leadSearch, setLeadSearch] = useState('');
   const [toast, setToast] = useState<string | null>(null);
 
-  // Add Employee modal state
+  // Add Account modal state (employee or manager)
   const [addModalOpen, setAddModalOpen] = useState(false);
+  const [newEmpRole, setNewEmpRole] = useState<'employee' | 'manager'>('employee');
   const [newEmpEmail, setNewEmpEmail] = useState('');
   const [newEmpPassword, setNewEmpPassword] = useState('');
   const [newEmpShowPw, setNewEmpShowPw] = useState(true);
@@ -94,6 +102,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [createdCredentials, setCreatedCredentials] = useState<{
     email: string;
     password: string;
+    role: 'employee' | 'manager';
     department: string;
   } | null>(null);
 
@@ -114,13 +123,18 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [removeEmpTarget, setRemoveEmpTarget] = useState<EmployeeRecord | null>(null);
   const [purgeEmpTarget, setPurgeEmpTarget] = useState<EmployeeRecord | null>(null);
   const [actionBusy, setActionBusy] = useState(false);
+  const [managerSearch, setManagerSearch] = useState('');
   const [upcomingBookedCount, setUpcomingBookedCount] = useState<number>(0);
   const [upcomingOpenCount, setUpcomingOpenCount] = useState<number>(0);
+  const [interviewSlots, setInterviewSlots] = useState<InterviewSlot[]>([]);
+  const [interviewSubView, setInterviewSubView] = useState<'schedule' | 'notes'>('schedule');
+  const [unreadNotesCount, setUnreadNotesCount] = useState<number>(0);
 
   React.useEffect(() => {
     let active = true;
     sbAdminFetchAllInterviewSlots().then((res) => {
       if (!active || !res.ok) return;
+      setInterviewSlots(res.slots);
       const nowMs = Date.now();
       setUpcomingBookedCount(
         res.slots.filter((s) => s.status === 'booked' && new Date(s.endsAt).getTime() > nowMs)
@@ -130,6 +144,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         res.slots.filter((s) => s.status === 'available' && new Date(s.startsAt).getTime() > nowMs)
           .length
       );
+    });
+    sbFetchInterviewNotes().then((res) => {
+      if (!active || !res.ok) return;
+      setUnreadNotesCount(res.notes.filter((n) => !n.isRead).length);
     });
     return () => {
       active = false;
@@ -146,13 +164,29 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     [store.employees]
   );
 
+  const activeManagers = useMemo(
+    () => store.managers.filter((m) => !m.deletedAt),
+    [store.managers]
+  );
+
   const archivedEmployees = useMemo(
     () =>
-      store.employees
+      [...store.employees, ...store.managers]
         .filter((e) => Boolean(e.deletedAt))
         .sort((a, b) => (a.purgeAt || '').localeCompare(b.purgeAt || '')),
-    [store.employees]
+    [store.employees, store.managers]
   );
+
+  const filteredManagers = useMemo(() => {
+    const q = managerSearch.trim().toLowerCase();
+    if (!q) return activeManagers;
+    return activeManagers.filter(
+      (m) =>
+        m.fullName.toLowerCase().includes(q) ||
+        m.email.toLowerCase().includes(q) ||
+        m.phone.toLowerCase().includes(q)
+    );
+  }, [activeManagers, managerSearch]);
 
   const employeeMap = useMemo(() => {
     const map = new Map<string, EmployeeRecord>();
@@ -227,7 +261,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     });
   }, [store.leads, activeEmployeeIds, leadFilter, leadSearch, employeeMap]);
 
-  const openAddEmployeeModal = () => {
+  const openAddEmployeeModal = (defaultRole: 'employee' | 'manager' = 'employee') => {
+    setNewEmpRole(defaultRole);
     setNewEmpEmail('');
     setNewEmpPassword(generateTempPassword(12));
     setNewEmpShowPw(true);
@@ -245,6 +280,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       const res = await sbCreateEmployee({
         email: newEmpEmail,
         password: newEmpPassword,
+        role: newEmpRole,
         department: newEmpDept,
       });
       if (!res.ok) {
@@ -255,9 +291,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       setCreatedCredentials({
         email: res.employee.email,
         password: newEmpPassword,
+        role: res.employee.role,
         department: res.employee.department,
       });
-      showToast(`Employee account created for ${res.employee.email}`);
+      showToast(
+        `${res.employee.role === 'manager' ? 'Manager' : 'Employee'} account created for ${res.employee.email}`
+      );
     } finally {
       setCreatingEmp(false);
     }
@@ -415,8 +454,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     setActiveTab('pending');
   };
 
-  const openMeetingSlots = () => {
+  const openMeetingSlots = (subView: 'schedule' | 'notes' = 'schedule') => {
     setSelectedEmployeeId(null);
+    setInterviewSubView(subView);
     setActiveTab('interviews');
   };
 
@@ -618,7 +658,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           <div className="flex items-center gap-2 sm:gap-3 shrink-0">
             <button
               type="button"
-              onClick={openMeetingSlots}
+              onClick={() => openMeetingSlots(unreadNotesCount > 0 ? 'notes' : 'schedule')}
               className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs sm:text-sm font-semibold rounded-lg transition-colors ${
                 activeTab === 'interviews' && !selectedEmployeeId
                   ? 'bg-slate-950 text-white'
@@ -637,6 +677,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   }`}
                 >
                   {upcomingBookedCount}
+                </span>
+              )}
+              {unreadNotesCount > 0 && (
+                <span
+                  className="px-1.5 py-0.2 rounded-full text-[10px] font-mono font-bold bg-indigo-600 text-white"
+                  title={`${unreadNotesCount} unread message(s) from managers`}
+                >
+                  {unreadNotesCount}
                 </span>
               )}
             </button>
@@ -721,7 +769,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
           <button
             type="button"
-            onClick={openMeetingSlots}
+            onClick={() => openMeetingSlots('schedule')}
             className={`w-full text-left rounded-2xl p-5 border transition-all duration-200 flex flex-col sm:flex-row sm:items-center justify-between gap-4 group cursor-pointer ${
               activeTab === 'interviews' && !selectedEmployeeId
                 ? 'bg-gradient-to-r from-uploom-50 via-white to-uploom-50/40 border-uploom-400 shadow-card'
@@ -733,12 +781,18 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 <CalendarClock className="w-5 h-5" />
               </div>
               <div className="min-w-0">
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-uploom-800">
                     Meeting Slots · /timeslot
                   </span>
                   {upcomingBookedCount > 0 && (
                     <span className="inline-flex h-2 w-2 rounded-full bg-uploom-500 animate-pulse" />
+                  )}
+                  {unreadNotesCount > 0 && (
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-indigo-600 text-white font-mono text-[10px] font-bold">
+                      <MessageSquare className="w-2.5 h-2.5" />
+                      <span>{unreadNotesCount} manager note{unreadNotesCount === 1 ? '' : 's'}</span>
+                    </span>
                   )}
                 </div>
                 <div className="flex flex-wrap items-baseline gap-2 mt-0.5">
@@ -1019,6 +1073,18 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 </button>
                 <button
                   type="button"
+                  onClick={() => setActiveTab('managers')}
+                  className={`inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold rounded-full transition-colors ${
+                    activeTab === 'managers'
+                      ? 'bg-slate-950 text-white'
+                      : 'text-gray-600 hover:text-gray-950 hover:bg-gray-100'
+                  }`}
+                >
+                  <ShieldCheck className="w-4 h-4" />
+                  <span>Managers ({activeManagers.length})</span>
+                </button>
+                <button
+                  type="button"
                   onClick={() => setActiveTab('pending')}
                   className={`inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold rounded-full transition-colors ${
                     activeTab === 'pending'
@@ -1078,6 +1144,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       {upcomingBookedCount}
                     </span>
                   )}
+                  {unreadNotesCount > 0 && (
+                    <span
+                      className="px-2 py-0.5 rounded-full text-[11px] font-mono font-bold bg-indigo-600 text-white"
+                      title={`${unreadNotesCount} unread message(s) from managers`}
+                    >
+                      {unreadNotesCount}
+                    </span>
+                  )}
                 </button>
                 <button
                   type="button"
@@ -1095,11 +1169,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
               <button
                 type="button"
-                onClick={openAddEmployeeModal}
+                onClick={() =>
+                  openAddEmployeeModal(activeTab === 'managers' ? 'manager' : 'employee')
+                }
                 className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold text-slate-950 bg-uploom-500 hover:bg-uploom-400 rounded-full shadow-[0_4px_14px_-2px_rgba(0,209,178,0.4)] transition-all shrink-0 self-start sm:self-auto"
               >
                 <UserPlus className="w-4 h-4" />
-                <span>Add Employee</span>
+                <span>{activeTab === 'managers' ? 'Add Manager' : 'Add Account'}</span>
               </button>
             </div>
 
@@ -1141,7 +1217,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     {activeEmployees.length === 0 && (
                       <button
                         type="button"
-                        onClick={openAddEmployeeModal}
+                        onClick={() => openAddEmployeeModal('employee')}
                         className="mt-5 inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold text-slate-950 bg-uploom-500 hover:bg-uploom-400 rounded-full shadow-sm transition-colors"
                       >
                         <UserPlus className="w-4 h-4" />
@@ -1256,6 +1332,152 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               </section>
             )}
 
+            {/* Tab 1b: Managers Directory */}
+            {activeTab === 'managers' && (
+              <section className="space-y-4">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div>
+                    <h2 className="text-lg font-bold text-gray-950">Managers</h2>
+                    <p className="text-xs sm:text-sm text-gray-500">
+                      Managers can view and open interview/meeting slots (with creator attribution) and send notes directly to you.
+                    </p>
+                  </div>
+                  <div className="relative w-full sm:w-72">
+                    <Search className="w-4 h-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      value={managerSearch}
+                      onChange={(e) => setManagerSearch(e.target.value)}
+                      placeholder="Search managers..."
+                      className="w-full pl-9 pr-3 py-2 text-sm bg-white border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-uploom-500/30 focus:border-uploom-500"
+                    />
+                  </div>
+                </div>
+
+                {filteredManagers.length === 0 ? (
+                  <div className="bg-white border border-dashed border-gray-300 rounded-2xl p-12 text-center">
+                    <ShieldCheck className="w-10 h-10 text-gray-300 mx-auto mb-3" />
+                    <h3 className="text-base font-bold text-gray-900">
+                      {activeManagers.length === 0
+                        ? 'No managers added yet'
+                        : 'No matching managers'}
+                    </h3>
+                    <p className="text-sm text-gray-500 mt-1 max-w-sm mx-auto">
+                      {activeManagers.length === 0
+                        ? 'Add a manager account so they can manage meeting slots and message you with interview updates.'
+                        : 'Try clearing your search query.'}
+                    </p>
+                    {activeManagers.length === 0 && (
+                      <button
+                        type="button"
+                        onClick={() => openAddEmployeeModal('manager')}
+                        className="mt-5 inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold text-slate-950 bg-uploom-500 hover:bg-uploom-400 rounded-full shadow-sm transition-colors"
+                      >
+                        <UserPlus className="w-4 h-4" />
+                        <span>Add First Manager</span>
+                      </button>
+                    )}
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 gap-3">
+                    {filteredManagers.map((mgr) => {
+                      const openedSlots = interviewSlots.filter((s) => s.createdBy === mgr.id);
+                      const openCount = openedSlots.filter((s) => s.status === 'available').length;
+                      const bookedCount = openedSlots.filter((s) => s.status === 'booked').length;
+                      return (
+                        <div
+                          key={mgr.id}
+                          className="bg-white border border-gray-200/90 rounded-2xl p-4 sm:p-5 shadow-subtle hover:border-indigo-300 transition-all"
+                        >
+                          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+                            <div className="flex items-center gap-3.5 min-w-0">
+                              <div className="w-11 h-11 rounded-xl bg-indigo-50 border border-indigo-200 text-indigo-800 flex items-center justify-center font-bold text-base shrink-0">
+                                {(mgr.fullName || mgr.email).charAt(0).toUpperCase()}
+                              </div>
+                              <div className="min-w-0">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <h3 className="text-base font-bold text-gray-950 truncate">
+                                    {mgr.fullName || 'Setup pending'}
+                                  </h3>
+                                  <span className="font-mono text-[10px] font-semibold uppercase tracking-wider px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-800 border border-indigo-200">
+                                    Manager
+                                  </span>
+                                  {mgr.needsOnboarding && (
+                                    <span className="font-mono text-[10px] font-semibold uppercase tracking-wider px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200">
+                                      First login pending
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs sm:text-sm text-gray-500 mt-0.5">
+                                  <span className="truncate">{mgr.email}</span>
+                                  {mgr.phone && (
+                                    <>
+                                      <span className="text-gray-300">•</span>
+                                      <span>{mgr.phone}</span>
+                                    </>
+                                  )}
+                                  <span className="text-gray-300">•</span>
+                                  <span>Joined {formatDate(mgr.createdAt)}</span>
+                                </div>
+                              </div>
+                            </div>
+
+                            <div className="flex flex-wrap items-center justify-between lg:justify-end gap-4 sm:gap-6">
+                              <div className="grid grid-cols-3 gap-4 text-center">
+                                <div>
+                                  <p className="font-mono text-[10px] uppercase text-gray-400 font-semibold">
+                                    Slots Opened
+                                  </p>
+                                  <p className="text-sm sm:text-base font-bold font-mono text-gray-950">
+                                    {openedSlots.length}
+                                  </p>
+                                </div>
+                                <div>
+                                  <p className="font-mono text-[10px] uppercase text-uploom-700 font-semibold">
+                                    Open
+                                  </p>
+                                  <p className="text-sm sm:text-base font-bold font-mono text-uploom-700">
+                                    {openCount}
+                                  </p>
+                                </div>
+                                <div>
+                                  <p className="font-mono text-[10px] uppercase text-indigo-700 font-semibold">
+                                    Booked
+                                  </p>
+                                  <p className="text-sm sm:text-base font-bold font-mono text-indigo-700">
+                                    {bookedCount}
+                                  </p>
+                                </div>
+                              </div>
+
+                              <div className="flex items-center gap-2 pl-2 border-l border-gray-100">
+                                <button
+                                  type="button"
+                                  onClick={() => openMeetingSlots('notes')}
+                                  className="px-3 py-1.5 text-xs font-semibold text-indigo-800 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 rounded-lg transition-colors"
+                                >
+                                  View Notes
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setRemoveEmpTarget(mgr)}
+                                  className="p-2 text-gray-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors"
+                                  title="Remove manager (90-day retention)"
+                                  aria-label={`Remove ${mgr.fullName || mgr.email}`}
+                                >
+                                  <Trash2 className="w-4 h-4" />
+                                </button>
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </section>
+            )}
+
             {/* Tab 2: Pending Approvals Queue */}
             {activeTab === 'pending' && (
               <section className="space-y-4">
@@ -1334,13 +1556,57 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               </section>
             )}
 
-            {/* Tab 4: Meeting Slots */}
+            {/* Tab 4: Meeting Slots & Manager Notes */}
             {activeTab === 'interviews' && (
-              <InterviewSlotsPanel
-                onShowToast={showToast}
-                onUpcomingBookedCountChange={setUpcomingBookedCount}
-                onUpcomingOpenCountChange={setUpcomingOpenCount}
-              />
+              <div className="space-y-5">
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setInterviewSubView('schedule')}
+                    className={`inline-flex items-center gap-2 px-4 py-2 text-xs sm:text-sm font-semibold rounded-xl border transition-colors ${
+                      interviewSubView === 'schedule'
+                        ? 'bg-uploom-50 border-uploom-400 text-uploom-950'
+                        : 'bg-white border-gray-200 text-gray-600 hover:bg-gray-50'
+                    }`}
+                  >
+                    <CalendarClock className="w-4 h-4" />
+                    <span>Schedule & Bookings</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setInterviewSubView('notes')}
+                    className={`inline-flex items-center gap-2 px-4 py-2 text-xs sm:text-sm font-semibold rounded-xl border transition-colors ${
+                      interviewSubView === 'notes'
+                        ? 'bg-indigo-50 border-indigo-400 text-indigo-950'
+                        : 'bg-white border-gray-200 text-gray-600 hover:bg-gray-50'
+                    }`}
+                  >
+                    <MessageSquare className="w-4 h-4" />
+                    <span>Messages from Managers</span>
+                    {unreadNotesCount > 0 && (
+                      <span className="px-2 py-0.5 rounded-full text-[11px] font-mono font-bold bg-indigo-600 text-white">
+                        {unreadNotesCount}
+                      </span>
+                    )}
+                  </button>
+                </div>
+
+                {interviewSubView === 'schedule' ? (
+                  <InterviewSlotsPanel
+                    onShowToast={showToast}
+                    onUpcomingBookedCountChange={setUpcomingBookedCount}
+                    onUpcomingOpenCountChange={setUpcomingOpenCount}
+                    onSlotsLoaded={setInterviewSlots}
+                  />
+                ) : (
+                  <InterviewNotesPanel
+                    mode="admin"
+                    slots={interviewSlots}
+                    onUnreadCountChange={setUnreadNotesCount}
+                    onShowToast={showToast}
+                  />
+                )}
+              </div>
             )}
 
             {/* Tab 5: Archived Employees (90-Day Retention) */}
@@ -1348,25 +1614,26 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               <section className="space-y-4">
                 <div>
                   <h2 className="text-lg font-bold text-gray-950">
-                    Archived Employees ({RETENTION_DAYS}-Day Retention)
+                    Archived Accounts ({RETENTION_DAYS}-Day Retention)
                   </h2>
                   <p className="text-xs sm:text-sm text-gray-500">
-                    Removed employees lose portal login immediately. Their profile and lead data stay here for {RETENTION_DAYS} days before being permanently purged.
+                    Removed employees and managers lose portal login immediately. Their profile and data stay here for {RETENTION_DAYS} days before being permanently purged.
                   </p>
                 </div>
 
                 {archivedEmployees.length === 0 ? (
                   <div className="bg-white border border-dashed border-gray-300 rounded-2xl p-12 text-center">
                     <Archive className="w-10 h-10 text-gray-300 mx-auto mb-3" />
-                    <p className="text-sm font-medium text-gray-700">No archived employees.</p>
+                    <p className="text-sm font-medium text-gray-700">No archived accounts.</p>
                     <p className="text-xs text-gray-500 mt-1">
-                      When you remove an employee, their records remain recoverable here for {RETENTION_DAYS} days.
+                      When you remove an employee or manager, their records remain recoverable here for {RETENTION_DAYS} days.
                     </p>
                   </div>
                 ) : (
                   <div className="space-y-3">
                     {archivedEmployees.map((emp) => {
                       const daysLeft = getDaysRemaining(emp.purgeAt);
+                      const isManager = emp.role === 'manager';
                       const stats = computeEmployeeStats(
                         store.leads.filter((l) => l.employeeId === emp.id)
                       );
@@ -1380,6 +1647,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                               <h3 className="text-base font-bold text-gray-950 truncate">
                                 {emp.fullName || emp.email}
                               </h3>
+                              <span
+                                className={`font-mono text-[10px] font-semibold uppercase tracking-wider px-2 py-0.5 rounded-full border ${
+                                  isManager
+                                    ? 'bg-indigo-50 text-indigo-800 border-indigo-200'
+                                    : 'bg-uploom-50 text-uploom-800 border-uploom-200'
+                                }`}
+                              >
+                                {isManager ? 'Manager' : emp.department}
+                              </span>
                               <span className="font-mono text-[10px] font-semibold uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-rose-50 text-rose-700 border border-rose-200">
                                 {daysLeft} {daysLeft === 1 ? 'day' : 'days'} until permanent deletion
                               </span>
@@ -1387,24 +1663,28 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             <p className="text-xs sm:text-sm text-gray-500">
                               {emp.email} {emp.phone ? `· ${emp.phone}` : ''} · Removed {formatDate(emp.deletedAt)}
                             </p>
-                            <p className="text-xs font-mono text-gray-500">
-                              Leads preserved: {stats.totalLeads} total ({stats.approvedLeads} approved,{' '}
-                              {stats.rejectedLeads} rejected)
-                            </p>
+                            {!isManager && (
+                              <p className="text-xs font-mono text-gray-500">
+                                Leads preserved: {stats.totalLeads} total ({stats.approvedLeads} approved,{' '}
+                                {stats.rejectedLeads} rejected)
+                              </p>
+                            )}
                           </div>
 
                           <div className="flex flex-wrap items-center gap-2 shrink-0">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setSelectedEmployeeId(emp.id);
-                                setLeadFilter('all');
-                                setLeadSearch('');
-                              }}
-                              className="px-3.5 py-2 text-xs font-semibold text-gray-700 bg-white border border-gray-200 hover:bg-gray-50 rounded-xl transition-colors"
-                            >
-                              View Data
-                            </button>
+                            {!isManager && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setSelectedEmployeeId(emp.id);
+                                  setLeadFilter('all');
+                                  setLeadSearch('');
+                                }}
+                                className="px-3.5 py-2 text-xs font-semibold text-gray-700 bg-white border border-gray-200 hover:bg-gray-50 rounded-xl transition-colors"
+                              >
+                                View Data
+                              </button>
+                            )}
                             <button
                               type="button"
                               onClick={() => handleRestoreEmployee(emp)}
@@ -1433,14 +1713,20 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         )}
       </main>
 
-      {/* Add Employee Modal */}
+      {/* Add Account Modal (Sales Employee or Manager) */}
       <PortalModal
         open={addModalOpen}
         onClose={() => setAddModalOpen(false)}
-        title={createdCredentials ? 'Employee Account Ready' : 'Add New Employee'}
+        title={
+          createdCredentials
+            ? `${createdCredentials.role === 'manager' ? 'Manager' : 'Employee'} Account Ready`
+            : newEmpRole === 'manager'
+            ? 'Add New Manager'
+            : 'Add New Employee'
+        }
         subtitle={
           createdCredentials
-            ? 'Share these login details with your employee so they can complete first-time setup.'
+            ? 'Share these login details so they can complete first-time setup.'
             : 'Create login credentials for a new team member. They will enter their name and phone on first login.'
         }
       >
@@ -1448,8 +1734,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           <div className="space-y-5">
             <div className="p-4 rounded-xl bg-uploom-50 border border-uploom-200 space-y-2.5 text-sm">
               <div className="flex items-center justify-between gap-2">
-                <span className="font-mono text-xs uppercase text-uploom-800">Role</span>
-                <span className="font-semibold text-uploom-950">{createdCredentials.department}</span>
+                <span className="font-mono text-xs uppercase text-uploom-800">Account Type</span>
+                <span className="font-semibold text-uploom-950">
+                  {createdCredentials.role === 'manager'
+                    ? 'Manager'
+                    : `Employee · ${createdCredentials.department}`}
+                </span>
               </div>
               <div className="flex items-center justify-between gap-2">
                 <span className="font-mono text-xs uppercase text-uploom-800">Email</span>
@@ -1474,7 +1764,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             <div className="flex items-center justify-between gap-3">
               <CopyButton
                 label="Copy Credentials"
-                text={`UpLoom ${createdCredentials.department} Portal Login\nURL: ${window.location.origin}/employee\nEmail: ${createdCredentials.email}\nPassword: ${createdCredentials.password}\n\nNote: On your first login, you'll be asked to confirm your name, email, and phone number (and optionally reset your password).`}
+                text={`UpLoom ${
+                  createdCredentials.role === 'manager'
+                    ? 'Manager'
+                    : createdCredentials.department
+                } Portal Login\nURL: ${window.location.origin}/employee\nEmail: ${
+                  createdCredentials.email
+                }\nPassword: ${
+                  createdCredentials.password
+                }\n\nNote: On your first login, you'll be asked to confirm your name, email, and phone number (and optionally reset your password).`}
               />
               <button
                 type="button"
@@ -1488,21 +1786,61 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         ) : (
           <form onSubmit={handleCreateEmployee} className="space-y-4" noValidate>
             <div>
-              <label
-                htmlFor="add-emp-dept"
-                className="block text-xs font-mono uppercase tracking-wider font-semibold text-gray-600 mb-1.5"
-              >
-                Employee Type / Department
+              <label className="block text-xs font-mono uppercase tracking-wider font-semibold text-gray-600 mb-1.5">
+                Account Type
               </label>
-              <select
-                id="add-emp-dept"
-                value={newEmpDept}
-                onChange={(e) => setNewEmpDept(e.target.value as EmployeeDepartment)}
-                className="w-full px-3.5 py-2.5 text-sm text-gray-950 bg-[#FAFBFC] border border-gray-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-uploom-500/30 focus:border-uploom-500"
-              >
-                <option value="Sales">Sales</option>
-              </select>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setNewEmpRole('employee')}
+                  className={`p-3 rounded-xl border text-left transition-all ${
+                    newEmpRole === 'employee'
+                      ? 'bg-uploom-50 border-uploom-500 text-uploom-950'
+                      : 'bg-[#FAFBFC] border-gray-200 text-gray-600 hover:bg-gray-50'
+                  }`}
+                >
+                  <p className="text-sm font-bold">Employee</p>
+                  <p className="text-[11px] opacity-80 mt-0.5">Sales leads & payouts</p>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setNewEmpRole('manager')}
+                  className={`p-3 rounded-xl border text-left transition-all ${
+                    newEmpRole === 'manager'
+                      ? 'bg-indigo-50 border-indigo-500 text-indigo-950'
+                      : 'bg-[#FAFBFC] border-gray-200 text-gray-600 hover:bg-gray-50'
+                  }`}
+                >
+                  <p className="text-sm font-bold">Manager</p>
+                  <p className="text-[11px] opacity-80 mt-0.5">Meeting slots & notes</p>
+                </button>
+              </div>
             </div>
+
+            {newEmpRole === 'employee' && (
+              <div>
+                <label
+                  htmlFor="add-emp-dept"
+                  className="block text-xs font-mono uppercase tracking-wider font-semibold text-gray-600 mb-1.5"
+                >
+                  Department
+                </label>
+                <select
+                  id="add-emp-dept"
+                  value={newEmpDept}
+                  onChange={(e) => setNewEmpDept(e.target.value as EmployeeDepartment)}
+                  className="w-full px-3.5 py-2.5 text-sm text-gray-950 bg-[#FAFBFC] border border-gray-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-uploom-500/30 focus:border-uploom-500"
+                >
+                  <option value="Sales">Sales</option>
+                </select>
+              </div>
+            )}
+
+            {newEmpRole === 'manager' && (
+              <div className="p-3 rounded-xl bg-indigo-50/70 border border-indigo-200/80 text-xs text-indigo-900 leading-relaxed">
+                Managers can view booked interviews, open or close meeting slots (tracked with their name), and send notes directly to you.
+              </div>
+            )}
 
             <div>
               <label
@@ -1748,15 +2086,17 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         </form>
       </PortalModal>
 
-      {/* Soft Delete Employee Confirm */}
+      {/* Soft Delete Employee/Manager Confirm */}
       <ConfirmDialog
         open={Boolean(removeEmpTarget)}
-        title="Remove Employee"
+        title={removeEmpTarget?.role === 'manager' ? 'Remove Manager' : 'Remove Employee'}
         tone="warning"
         busy={actionBusy}
         description={
           removeEmpTarget
-            ? `Remove ${removeEmpTarget.fullName || removeEmpTarget.email} from active employees? They will be signed out immediately, and all of their data and leads will remain stored for ${RETENTION_DAYS} days before being permanently deleted. You can restore them anytime during those ${RETENTION_DAYS} days.`
+            ? `Remove ${removeEmpTarget.fullName || removeEmpTarget.email} from active ${
+                removeEmpTarget.role === 'manager' ? 'managers' : 'employees'
+              }? They will be signed out immediately, and their data will remain stored for ${RETENTION_DAYS} days before being permanently deleted. You can restore them anytime during those ${RETENTION_DAYS} days.`
             : ''
         }
         confirmLabel={`Archive for ${RETENTION_DAYS} Days`}
@@ -1767,12 +2107,20 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       {/* Permanent Purge Confirm */}
       <ConfirmDialog
         open={Boolean(purgeEmpTarget)}
-        title="Permanently Delete Employee & Leads"
+        title={
+          purgeEmpTarget?.role === 'manager'
+            ? 'Permanently Delete Manager'
+            : 'Permanently Delete Employee & Leads'
+        }
         tone="danger"
         busy={actionBusy}
         description={
           purgeEmpTarget
-            ? `This will immediately and permanently delete ${purgeEmpTarget.fullName || purgeEmpTarget.email} along with all of their submitted leads. This action cannot be undone.`
+            ? `This will immediately and permanently delete ${purgeEmpTarget.fullName || purgeEmpTarget.email}${
+                purgeEmpTarget.role === 'manager'
+                  ? ' (slots they opened will keep their name for attribution).'
+                  : ' along with all of their submitted leads.'
+              } This action cannot be undone.`
             : ''
         }
         confirmLabel="Delete Forever"

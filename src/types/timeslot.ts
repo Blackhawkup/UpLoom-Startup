@@ -15,8 +15,33 @@ export interface InterviewSlot extends AvailableInterviewSlot {
   candidateEmail: string | null;
   candidatePhone: string | null;
   bookedAt: string | null;
+  createdBy: string | null;
+  createdByName: string | null;
+  createdByRole: 'admin' | 'manager' | null;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface InterviewNote {
+  id: string;
+  slotId: string | null;
+  senderId: string;
+  senderName: string;
+  senderRole: 'manager' | 'admin';
+  subject: string;
+  message: string;
+  isRead: boolean;
+  readAt: string | null;
+  adminReply: string;
+  repliedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CreateInterviewNoteInput {
+  slotId?: string | null;
+  subject?: string;
+  message: string;
 }
 
 export interface BookInterviewSlotInput {

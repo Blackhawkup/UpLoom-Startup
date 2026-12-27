@@ -13,7 +13,7 @@ grant usage on schema private to authenticated, service_role;
 create table if not exists public.profiles (
   id uuid primary key references auth.users(id) on delete cascade,
   email text not null unique,
-  role text not null check (role in ('admin', 'employee')) default 'employee',
+  role text not null check (role in ('admin', 'manager', 'employee')) default 'employee',
   department text not null check (department in ('Sales')) default 'Sales',
   full_name text not null default '',
   phone text not null default '',
@@ -80,7 +80,7 @@ create trigger trg_leads_updated_at
   before update on public.leads
   for each row execute function public.set_updated_at();
 
--- 4. Private admin check helper (not exposed on /rest/v1/rpc/*)
+-- 4. Private admin & manager check helpers (not exposed on /rest/v1/rpc/*)
 create or replace function private.is_admin()
 returns boolean
 language sql
@@ -93,6 +93,22 @@ as $$
     from public.profiles
     where id = (select auth.uid())
       and role = 'admin'
+      and deleted_at is null
+  );
+$$;
+
+create or replace function private.is_admin_or_manager()
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select exists (
+    select 1
+    from public.profiles
+    where id = (select auth.uid())
+      and role in ('admin', 'manager')
       and deleted_at is null
   );
 $$;
@@ -152,7 +168,7 @@ create policy "profiles_update_authenticated"
     private.is_admin()
     or (
       id = (select auth.uid())
-      and role = 'employee'
+      and role in ('employee', 'manager')
       and deleted_at is null
       and purge_at is null
     )
@@ -268,7 +284,7 @@ set search_path = public
 as $$
   select id
   from public.profiles
-  where role = 'employee'
+  where role in ('employee', 'manager')
     and deleted_at is not null
     and purge_at is not null
     and purge_at <= now()
@@ -297,6 +313,9 @@ create table if not exists public.interview_slots (
   candidate_email text,
   candidate_phone text,
   booked_at timestamptz,
+  created_by uuid references public.profiles(id) on delete set null,
+  created_by_name text,
+  created_by_role text check (created_by_role is null or created_by_role in ('admin', 'manager')),
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
   constraint interview_slots_unique_date_time unique (slot_date, start_time),
@@ -333,40 +352,133 @@ create index if not exists idx_interview_slots_starts_at
 create index if not exists idx_interview_slots_status_starts_at
   on public.interview_slots (status, starts_at asc);
 
+create index if not exists idx_interview_slots_created_by
+  on public.interview_slots (created_by);
+
 drop trigger if exists trg_interview_slots_updated_at on public.interview_slots;
 create trigger trg_interview_slots_updated_at
   before update on public.interview_slots
   for each row execute function public.set_updated_at();
+
+create or replace function public.set_interview_slot_creator()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_uid uuid := (select auth.uid());
+  v_name text;
+  v_role text;
+begin
+  if v_uid is not null then
+    select coalesce(nullif(trim(p.full_name), ''), p.email), p.role
+      into v_name, v_role
+    from public.profiles p
+    where p.id = v_uid
+      and p.deleted_at is null;
+
+    if v_role is not null and v_role in ('admin', 'manager') then
+      new.created_by := v_uid;
+      new.created_by_name := v_name;
+      new.created_by_role := v_role;
+    end if;
+  end if;
+  return new;
+end;
+$$;
+
+revoke execute on function public.set_interview_slot_creator() from public, anon, authenticated;
+
+drop trigger if exists trg_interview_slots_set_creator on public.interview_slots;
+create trigger trg_interview_slots_set_creator
+  before insert on public.interview_slots
+  for each row execute function public.set_interview_slot_creator();
+
+create or replace function public.protect_interview_slot_creator()
+returns trigger
+language plpgsql
+set search_path = public
+as $$
+begin
+  if (select auth.role()) <> 'service_role' then
+    if new.created_by is distinct from old.created_by
+       or new.created_by_name is distinct from old.created_by_name
+       or new.created_by_role is distinct from old.created_by_role then
+      raise exception 'Forbidden: slot creator attribution cannot be modified';
+    end if;
+  end if;
+  return new;
+end;
+$$;
+
+drop trigger if exists trg_interview_slots_protect_creator on public.interview_slots;
+create trigger trg_interview_slots_protect_creator
+  before update on public.interview_slots
+  for each row execute function public.protect_interview_slot_creator();
+
+create or replace function public.sync_staff_display_names()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_display text := coalesce(nullif(trim(new.full_name), ''), new.email);
+begin
+  if new.full_name is distinct from old.full_name or new.email is distinct from old.email then
+    update public.interview_slots
+    set created_by_name = v_display
+    where created_by = new.id
+      and created_by_name is distinct from v_display;
+
+    if to_regclass('public.interview_notes') is not null then
+      update public.interview_notes
+      set sender_name = v_display
+      where sender_id = new.id
+        and sender_name is distinct from v_display;
+    end if;
+  end if;
+  return new;
+end;
+$$;
+
+revoke execute on function public.sync_staff_display_names() from public, anon, authenticated;
+
+drop trigger if exists trg_profiles_sync_display_names on public.profiles;
+create trigger trg_profiles_sync_display_names
+  after update of full_name, email on public.profiles
+  for each row execute function public.sync_staff_display_names();
 
 alter table public.interview_slots enable row level security;
 
 revoke all on table public.interview_slots from public, anon;
 grant select, insert, update, delete on table public.interview_slots to authenticated;
 
-drop policy if exists "interview_slots_select_admin" on public.interview_slots;
-create policy "interview_slots_select_admin"
+drop policy if exists "interview_slots_select_staff" on public.interview_slots;
+create policy "interview_slots_select_staff"
   on public.interview_slots for select
   to authenticated
-  using (private.is_admin());
+  using (private.is_admin_or_manager());
 
-drop policy if exists "interview_slots_insert_admin" on public.interview_slots;
-create policy "interview_slots_insert_admin"
+drop policy if exists "interview_slots_insert_staff" on public.interview_slots;
+create policy "interview_slots_insert_staff"
   on public.interview_slots for insert
   to authenticated
-  with check (private.is_admin());
+  with check (private.is_admin_or_manager());
 
-drop policy if exists "interview_slots_update_admin" on public.interview_slots;
-create policy "interview_slots_update_admin"
+drop policy if exists "interview_slots_update_staff" on public.interview_slots;
+create policy "interview_slots_update_staff"
   on public.interview_slots for update
   to authenticated
-  using (private.is_admin())
-  with check (private.is_admin());
+  using (private.is_admin_or_manager())
+  with check (private.is_admin_or_manager());
 
-drop policy if exists "interview_slots_delete_admin" on public.interview_slots;
-create policy "interview_slots_delete_admin"
+drop policy if exists "interview_slots_delete_staff" on public.interview_slots;
+create policy "interview_slots_delete_staff"
   on public.interview_slots for delete
   to authenticated
-  using (private.is_admin());
+  using (private.is_admin_or_manager());
 
 create or replace function public.get_available_interview_slots()
 returns table (
@@ -483,3 +595,120 @@ $$;
 
 revoke all on function public.book_interview_slot(uuid, text, text, text, text) from public;
 grant execute on function public.book_interview_slot(uuid, text, text, text, text) to anon, authenticated;
+
+-- =============================================================================
+-- 8. Manager -> Admin Interview Notes (messages regarding interviews/meetings)
+-- =============================================================================
+
+create table if not exists public.interview_notes (
+  id uuid primary key default gen_random_uuid(),
+  slot_id uuid references public.interview_slots(id) on delete set null,
+  sender_id uuid not null references public.profiles(id) on delete cascade,
+  sender_name text not null default '',
+  sender_role text not null default 'manager' check (sender_role in ('manager', 'admin')),
+  subject text not null default '' check (char_length(subject) <= 160),
+  message text not null check (char_length(trim(message)) between 1 and 2000),
+  is_read boolean not null default false,
+  read_at timestamptz,
+  admin_reply text not null default '' check (char_length(admin_reply) <= 2000),
+  replied_at timestamptz,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create index if not exists idx_interview_notes_slot_id
+  on public.interview_notes (slot_id);
+create index if not exists idx_interview_notes_sender_id
+  on public.interview_notes (sender_id);
+create index if not exists idx_interview_notes_is_read
+  on public.interview_notes (is_read, created_at desc);
+create index if not exists idx_interview_notes_created_at
+  on public.interview_notes (created_at desc);
+
+drop trigger if exists trg_interview_notes_updated_at on public.interview_notes;
+create trigger trg_interview_notes_updated_at
+  before update on public.interview_notes
+  for each row execute function public.set_updated_at();
+
+create or replace function public.set_interview_note_sender()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_uid uuid := (select auth.uid());
+  v_name text;
+  v_role text;
+begin
+  if v_uid is not null then
+    select coalesce(nullif(trim(p.full_name), ''), p.email), p.role
+      into v_name, v_role
+    from public.profiles p
+    where p.id = v_uid
+      and p.deleted_at is null;
+
+    if v_role is null or v_role not in ('admin', 'manager') then
+      raise exception 'Forbidden: only managers or admins can send meeting notes';
+    end if;
+
+    new.sender_id := v_uid;
+    new.sender_name := v_name;
+    new.sender_role := v_role;
+  end if;
+
+  new.subject := trim(coalesce(new.subject, ''));
+  new.message := trim(coalesce(new.message, ''));
+  return new;
+end;
+$$;
+
+revoke execute on function public.set_interview_note_sender() from public, anon, authenticated;
+
+drop trigger if exists trg_interview_notes_set_sender on public.interview_notes;
+create trigger trg_interview_notes_set_sender
+  before insert on public.interview_notes
+  for each row execute function public.set_interview_note_sender();
+
+alter table public.interview_notes enable row level security;
+
+revoke all on table public.interview_notes from public, anon;
+grant select, insert, update, delete on table public.interview_notes to authenticated;
+
+drop policy if exists "interview_notes_select_authenticated" on public.interview_notes;
+create policy "interview_notes_select_authenticated"
+  on public.interview_notes for select
+  to authenticated
+  using (
+    private.is_admin()
+    or (sender_id = (select auth.uid()) and private.is_admin_or_manager())
+  );
+
+drop policy if exists "interview_notes_insert_authenticated" on public.interview_notes;
+create policy "interview_notes_insert_authenticated"
+  on public.interview_notes for insert
+  to authenticated
+  with check (
+    private.is_admin_or_manager()
+    and sender_id = (select auth.uid())
+    and is_read = false
+    and read_at is null
+    and admin_reply = ''
+    and replied_at is null
+  );
+
+drop policy if exists "interview_notes_update_admin" on public.interview_notes;
+create policy "interview_notes_update_admin"
+  on public.interview_notes for update
+  to authenticated
+  using (private.is_admin())
+  with check (private.is_admin());
+
+drop policy if exists "interview_notes_delete_authenticated" on public.interview_notes;
+create policy "interview_notes_delete_authenticated"
+  on public.interview_notes for delete
+  to authenticated
+  using (
+    private.is_admin()
+    or (sender_id = (select auth.uid()) and is_read = false and private.is_admin_or_manager())
+  );

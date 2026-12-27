@@ -2,6 +2,8 @@ import {
   AvailableInterviewSlot,
   BookInterviewSlotInput,
   BookingConfirmation,
+  CreateInterviewNoteInput,
+  InterviewNote,
   InterviewSlot,
 } from '../types/timeslot';
 import { isValidEmail, isValidPhone } from '../utils/crypto';
@@ -23,6 +25,25 @@ interface DbInterviewSlotRow extends DbAvailableSlotRow {
   candidate_email: string | null;
   candidate_phone: string | null;
   booked_at: string | null;
+  created_by: string | null;
+  created_by_name: string | null;
+  created_by_role: 'admin' | 'manager' | null;
+  created_at: string;
+  updated_at: string;
+}
+
+interface DbInterviewNoteRow {
+  id: string;
+  slot_id: string | null;
+  sender_id: string;
+  sender_name: string;
+  sender_role: 'manager' | 'admin';
+  subject: string;
+  message: string;
+  is_read: boolean;
+  read_at: string | null;
+  admin_reply: string;
+  replied_at: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -61,6 +82,27 @@ function mapInterviewSlot(row: DbInterviewSlotRow): InterviewSlot {
     candidateEmail: row.candidate_email,
     candidatePhone: row.candidate_phone,
     bookedAt: row.booked_at,
+    createdBy: row.created_by,
+    createdByName: row.created_by_name,
+    createdByRole: row.created_by_role,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+function mapInterviewNote(row: DbInterviewNoteRow): InterviewNote {
+  return {
+    id: row.id,
+    slotId: row.slot_id,
+    senderId: row.sender_id,
+    senderName: row.sender_name,
+    senderRole: row.sender_role,
+    subject: row.subject,
+    message: row.message,
+    isRead: row.is_read,
+    readAt: row.read_at,
+    adminReply: row.admin_reply,
+    repliedAt: row.replied_at,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -376,5 +418,148 @@ export async function sbAdminCancelInterviewBooking(
     return sbAdminFetchAllInterviewSlots();
   } catch (err) {
     return { ok: false, error: (err as Error).message || 'Failed to cancel booking.' };
+  }
+}
+
+// =============================================================================
+// Manager -> Admin Interview Notes / Messages
+// =============================================================================
+
+export async function sbFetchInterviewNotes(): Promise<
+  { ok: true; notes: InterviewNote[] } | { ok: false; error: string }
+> {
+  try {
+    const client = requireClient();
+    const { data, error } = await client
+      .from('interview_notes')
+      .select('*')
+      .order('created_at', { ascending: false });
+
+    if (error) {
+      return { ok: false, error: error.message || 'Failed to load messages.' };
+    }
+    return { ok: true, notes: ((data || []) as DbInterviewNoteRow[]).map(mapInterviewNote) };
+  } catch (err) {
+    return { ok: false, error: (err as Error).message || 'Failed to load messages.' };
+  }
+}
+
+export async function sbCreateInterviewNote(
+  input: CreateInterviewNoteInput
+): Promise<{ ok: true; note: InterviewNote } | { ok: false; error: string }> {
+  const message = input.message.trim();
+  const subject = (input.subject || '').trim();
+  const slotId = input.slotId?.trim() || null;
+
+  if (!message) {
+    return { ok: false, error: 'Please write a message before sending.' };
+  }
+  if (message.length > 2000) {
+    return { ok: false, error: 'Message must be 2,000 characters or fewer.' };
+  }
+  if (subject.length > 160) {
+    return { ok: false, error: 'Subject must be 160 characters or fewer.' };
+  }
+  if (slotId && !UUID_RE.test(slotId)) {
+    return { ok: false, error: 'Invalid meeting slot selected.' };
+  }
+
+  try {
+    const client = requireClient();
+    const {
+      data: { user },
+    } = await client.auth.getUser();
+    if (!user) {
+      return { ok: false, error: 'Your session has expired. Please sign in again.' };
+    }
+
+    const { data, error } = await client
+      .from('interview_notes')
+      .insert({
+        sender_id: user.id,
+        slot_id: slotId,
+        subject,
+        message,
+      })
+      .select('*')
+      .single();
+
+    if (error || !data) {
+      return { ok: false, error: error?.message || 'Failed to send message.' };
+    }
+    return { ok: true, note: mapInterviewNote(data as DbInterviewNoteRow) };
+  } catch (err) {
+    return { ok: false, error: (err as Error).message || 'Failed to send message.' };
+  }
+}
+
+export async function sbAdminUpdateInterviewNote(
+  noteId: string,
+  patch: { isRead?: boolean; adminReply?: string }
+): Promise<{ ok: true; note: InterviewNote } | { ok: false; error: string }> {
+  if (!UUID_RE.test(noteId)) {
+    return { ok: false, error: 'Invalid message identifier.' };
+  }
+
+  const updatePayload: Record<string, unknown> = {};
+  if (patch.isRead !== undefined) {
+    updatePayload.is_read = patch.isRead;
+    updatePayload.read_at = patch.isRead ? new Date().toISOString() : null;
+  }
+  if (patch.adminReply !== undefined) {
+    const reply = patch.adminReply.trim();
+    if (reply.length > 2000) {
+      return { ok: false, error: 'Reply must be 2,000 characters or fewer.' };
+    }
+    updatePayload.admin_reply = reply;
+    updatePayload.replied_at = reply ? new Date().toISOString() : null;
+    if (reply) {
+      updatePayload.is_read = true;
+      updatePayload.read_at = new Date().toISOString();
+    }
+  }
+
+  try {
+    const client = requireClient();
+    const { data, error } = await client
+      .from('interview_notes')
+      .update(updatePayload)
+      .eq('id', noteId)
+      .select('*')
+      .single();
+
+    if (error || !data) {
+      return { ok: false, error: error?.message || 'Failed to update message.' };
+    }
+    return { ok: true, note: mapInterviewNote(data as DbInterviewNoteRow) };
+  } catch (err) {
+    return { ok: false, error: (err as Error).message || 'Failed to update message.' };
+  }
+}
+
+export async function sbDeleteInterviewNote(
+  noteId: string
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  if (!UUID_RE.test(noteId)) {
+    return { ok: false, error: 'Invalid message identifier.' };
+  }
+  try {
+    const client = requireClient();
+    const { data, error } = await client
+      .from('interview_notes')
+      .delete()
+      .eq('id', noteId)
+      .select('id')
+      .maybeSingle();
+
+    if (error) {
+      return { ok: false, error: error.message || 'Failed to delete message.' };
+    }
+    if (!data) {
+      return { ok: false, error: 'Message could not be removed (it may already have been read by admin).' };
+    }
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: (err as Error).message || 'Failed to delete message.' };
   }
 }

@@ -92,7 +92,7 @@ Deno.serve(async (req: Request) => {
             .select("id, role, deleted_at, purge_at")
             .eq("id", row.employee_id)
             .maybeSingle();
-          if (!verify || verify.role !== "employee" || !verify.deleted_at || !verify.purge_at) {
+          if (!verify || (verify.role !== "employee" && verify.role !== "manager") || !verify.deleted_at || !verify.purge_at) {
             continue;
           }
           const deletedMs = new Date(verify.deleted_at).getTime();
@@ -110,12 +110,16 @@ Deno.serve(async (req: Request) => {
       const email = String(body.email || "").trim().toLowerCase();
       const password = String(body.password || "");
       const department = String(body.department || "Sales");
+      const role = String(body.role || "employee");
 
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
         return jsonResponse(req, 400, { error: "Please provide a valid email address." });
       }
       if (password.length < 8) {
         return jsonResponse(req, 400, { error: "Password must be at least 8 characters long." });
+      }
+      if (role !== "employee" && role !== "manager") {
+        return jsonResponse(req, 400, { error: "Role must be employee or manager." });
       }
       if (department !== "Sales") {
         return jsonResponse(req, 400, { error: "Unsupported department." });
@@ -129,7 +133,7 @@ Deno.serve(async (req: Request) => {
 
       if (createErr || !created?.user) {
         return jsonResponse(req, 400, {
-          error: createErr?.message || "Failed to create employee login.",
+          error: createErr?.message || `Failed to create ${role} login.`,
         });
       }
 
@@ -138,7 +142,7 @@ Deno.serve(async (req: Request) => {
         .insert({
           id: created.user.id,
           email,
-          role: "employee",
+          role,
           department,
           full_name: "",
           phone: "",
@@ -149,7 +153,7 @@ Deno.serve(async (req: Request) => {
 
       if (insertErr) {
         await adminClient.auth.admin.deleteUser(created.user.id);
-        return jsonResponse(req, 500, { error: "Failed to initialize employee profile." });
+        return jsonResponse(req, 500, { error: `Failed to initialize ${role} profile.` });
       }
 
       return jsonResponse(req, 201, { employee: profile });
@@ -170,8 +174,8 @@ Deno.serve(async (req: Request) => {
         .eq("id", employeeId)
         .maybeSingle();
 
-      if (!target || target.role !== "employee") {
-        return jsonResponse(req, 404, { error: "Employee not found." });
+      if (!target || (target.role !== "employee" && target.role !== "manager")) {
+        return jsonResponse(req, 404, { error: "Account not found." });
       }
 
       const now = new Date();
@@ -221,8 +225,8 @@ Deno.serve(async (req: Request) => {
         .eq("id", employeeId)
         .maybeSingle();
 
-      if (!target || target.role !== "employee") {
-        return jsonResponse(req, 404, { error: "Employee not found." });
+      if (!target || (target.role !== "employee" && target.role !== "manager")) {
+        return jsonResponse(req, 404, { error: "Account not found." });
       }
       if (!target.deleted_at) {
         return jsonResponse(req, 409, {

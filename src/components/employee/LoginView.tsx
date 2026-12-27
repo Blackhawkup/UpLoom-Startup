@@ -57,10 +57,10 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLogin, onBackToSite, mod
               <UpLoomLogo size="lg" />
             </div>
             <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-gray-950">
-              Employee Management Portal
+              Team Management Portal
             </h1>
             <p className="text-sm text-gray-600 mt-2 max-w-sm mx-auto">
-              Sign in with your UpLoom admin or sales employee credentials to manage teams, leads, and approvals.
+              Sign in with your UpLoom admin, manager, or sales employee credentials to manage teams, meeting slots, and leads.
             </p>
           </div>
 
@@ -144,7 +144,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLogin, onBackToSite, mod
             <div className="mt-6 pt-5 border-t border-gray-100 flex items-start gap-2.5 text-xs text-gray-500 leading-relaxed">
               <ShieldCheck className="w-4 h-4 text-uploom-600 shrink-0 mt-0.5" />
               <p>
-                Employee accounts are provisioned by the UpLoom administrator. On your first login,
+                Team accounts are provisioned by the UpLoom administrator. On your first login,
                 you will be asked to confirm your name, email, phone number, and optionally set a new password.
               </p>
             </div>

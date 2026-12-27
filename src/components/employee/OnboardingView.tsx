@@ -98,13 +98,16 @@ export const OnboardingView: React.FC<OnboardingViewProps> = ({
           <div className="mb-6">
             <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-uploom-50 border border-uploom-200/80 font-mono text-[10px] font-semibold uppercase tracking-wider text-uploom-800 mb-3">
               <Sparkles className="w-3.5 h-3.5 text-uploom-600" />
-              <span>First-Time Setup · {employee.department}</span>
+              <span>
+                First-Time Setup · {employee.role === 'manager' ? 'Manager' : employee.department}
+              </span>
             </div>
             <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-gray-950">
               Complete your profile
             </h1>
             <p className="text-sm text-gray-600 mt-1.5">
-              Welcome to UpLoom! Please add your personal email and personal phone number along with your full name before accessing your Sales dashboard.
+              Welcome to UpLoom! Please add your personal email and personal phone number along with your full name before accessing your{' '}
+              {employee.role === 'manager' ? 'Manager dashboard' : 'Sales dashboard'}.
               You can also reset your password right now.
             </p>
           </div>
