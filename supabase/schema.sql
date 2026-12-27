@@ -418,7 +418,11 @@ language plpgsql
 set search_path = public
 as $$
 begin
-  if (select auth.role()) <> 'service_role' then
+  -- Allow trusted server-side SECURITY DEFINER RPCs/triggers (book_interview_slot,
+  -- sync_staff_display_names) and service_role. Direct PostgREST calls run with
+  -- current_user = 'authenticated' or 'anon', so they are always enforced here.
+  if current_user not in ('postgres', 'supabase_admin')
+     and (select auth.role()) <> 'service_role' then
     if new.created_by is distinct from old.created_by
        or new.created_by_name is distinct from old.created_by_name
        or new.created_by_role is distinct from old.created_by_role then
