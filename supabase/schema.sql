@@ -318,6 +318,13 @@ create table if not exists public.interview_slots (
   candidate_email text,
   candidate_phone text,
   booked_at timestamptz,
+  meeting_link text check (
+    meeting_link is null
+    or (
+      char_length(meeting_link) <= 500
+      and meeting_link ~* '^https?://[^\s]+$'
+    )
+  ),
   created_by uuid references public.profiles(id) on delete set null,
   created_by_name text,
   created_by_role text check (created_by_role is null or created_by_role in ('admin', 'manager')),
@@ -389,6 +396,11 @@ begin
       new.created_by_role := v_role;
     end if;
   end if;
+
+  if new.meeting_link is not null then
+    new.meeting_link := nullif(trim(new.meeting_link), '');
+  end if;
+
   return new;
 end;
 $$;
@@ -412,7 +424,27 @@ begin
        or new.created_by_role is distinct from old.created_by_role then
       raise exception 'Forbidden: slot creator attribution cannot be modified';
     end if;
+
+    if not private.is_admin() and old.created_by is distinct from (select auth.uid()) then
+      if new.slot_date is distinct from old.slot_date
+         or new.start_time is distinct from old.start_time
+         or new.starts_at is distinct from old.starts_at
+         or new.ends_at is distinct from old.ends_at
+         or new.status is distinct from old.status
+         or new.candidate_name is distinct from old.candidate_name
+         or new.topic is distinct from old.topic
+         or new.candidate_email is distinct from old.candidate_email
+         or new.candidate_phone is distinct from old.candidate_phone
+         or new.booked_at is distinct from old.booked_at then
+        raise exception 'Forbidden: managers can only add or update the meeting link on slots opened by others';
+      end if;
+    end if;
   end if;
+
+  if new.meeting_link is not null then
+    new.meeting_link := nullif(trim(new.meeting_link), '');
+  end if;
+
   return new;
 end;
 $$;
@@ -483,7 +515,10 @@ drop policy if exists "interview_slots_delete_staff" on public.interview_slots;
 create policy "interview_slots_delete_staff"
   on public.interview_slots for delete
   to authenticated
-  using (private.is_admin_or_manager());
+  using (
+    private.is_admin()
+    or (private.is_admin_or_manager() and created_by = (select auth.uid()))
+  );
 
 create or replace function public.get_available_interview_slots()
 returns table (
@@ -612,7 +647,7 @@ create table if not exists public.interview_notes (
   sender_name text not null default '',
   sender_role text not null default 'manager' check (sender_role in ('manager', 'admin')),
   subject text not null default '' check (char_length(subject) <= 160),
-  message text not null check (char_length(trim(message)) between 1 and 2000),
+  message text not null check (char_length(trim(message)) between 1 and 20000),
   is_read boolean not null default false,
   read_at timestamptz,
   admin_reply text not null default '' check (char_length(admin_reply) <= 2000),

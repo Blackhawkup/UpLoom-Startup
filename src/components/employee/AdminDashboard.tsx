@@ -1579,7 +1579,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     }`}
                   >
                     <MessageSquare className="w-4 h-4" />
-                    <span>Messages from Managers</span>
+                    <span>Updates & Transcripts</span>
                     {unreadNotesCount > 0 && (
                       <span className="px-2 py-0.5 rounded-full text-[11px] font-mono font-bold bg-indigo-600 text-white">
                         {unreadNotesCount}
@@ -1590,6 +1590,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
                 {interviewSubView === 'schedule' ? (
                   <InterviewSlotsPanel
+                    currentUserId={store.admin.id}
+                    currentRole="admin"
                     onShowToast={showToast}
                     onUpcomingBookedCountChange={setUpcomingBookedCount}
                     onUpcomingOpenCountChange={setUpcomingOpenCount}

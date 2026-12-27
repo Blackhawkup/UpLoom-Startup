@@ -25,6 +25,7 @@ interface DbInterviewSlotRow extends DbAvailableSlotRow {
   candidate_email: string | null;
   candidate_phone: string | null;
   booked_at: string | null;
+  meeting_link: string | null;
   created_by: string | null;
   created_by_name: string | null;
   created_by_role: 'admin' | 'manager' | null;
@@ -82,6 +83,7 @@ function mapInterviewSlot(row: DbInterviewSlotRow): InterviewSlot {
     candidateEmail: row.candidate_email,
     candidatePhone: row.candidate_phone,
     bookedAt: row.booked_at,
+    meetingLink: row.meeting_link,
     createdBy: row.created_by,
     createdByName: row.created_by_name,
     createdByRole: row.created_by_role,
@@ -353,22 +355,29 @@ export async function sbAdminRemoveAvailableSlot(
 }
 
 /**
- * Admin: clear all unbooked (available) slots for a specific date (keeps booked slots intact).
+ * Admin/Manager: clear unbooked (available) slots for a specific date.
+ * Pass onlyCreatedBy when a manager clears only their own slots.
  */
 export async function sbAdminClearAvailableSlotsForDate(
-  slotDate: string
+  slotDate: string,
+  onlyCreatedBy?: string
 ): Promise<{ ok: true; removedCount: number } | { ok: false; error: string }> {
   if (!DATE_KEY_RE.test(slotDate)) {
     return { ok: false, error: 'Invalid date.' };
   }
   try {
     const client = requireClient();
-    const { data, error } = await client
+    let query = client
       .from('interview_slots')
       .delete()
       .eq('slot_date', slotDate)
-      .eq('status', 'available')
-      .select('id');
+      .eq('status', 'available');
+
+    if (onlyCreatedBy && UUID_RE.test(onlyCreatedBy)) {
+      query = query.eq('created_by', onlyCreatedBy);
+    }
+
+    const { data, error } = await query.select('id');
 
     if (error) {
       return { ok: false, error: error.message || 'Failed to clear open slots.' };
@@ -380,7 +389,65 @@ export async function sbAdminClearAvailableSlotsForDate(
 }
 
 /**
- * Admin: cancel a booked interview — either reopen the slot as available or delete it completely.
+ * Validate and sanitize an optional meeting URL (Google Meet, Zoom, Teams, etc.).
+ * Only http:// and https:// URLs are allowed.
+ */
+export function sanitizeMeetingLink(raw: string | null | undefined): string | null {
+  const trimmed = (raw || '').trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+    if (trimmed.length > 500) return null;
+    return parsed.toString();
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Admin/Manager: add, update, or clear the optional meeting link on a booked slot.
+ */
+export async function sbUpdateSlotMeetingLink(
+  slotId: string,
+  rawMeetingLink: string
+): Promise<{ ok: true; slot: InterviewSlot } | { ok: false; error: string }> {
+  if (!UUID_RE.test(slotId)) {
+    return { ok: false, error: 'Invalid slot identifier.' };
+  }
+
+  const trimmed = rawMeetingLink.trim();
+  let normalized: string | null = null;
+  if (trimmed) {
+    normalized = sanitizeMeetingLink(trimmed);
+    if (!normalized) {
+      return {
+        ok: false,
+        error: 'Please enter a valid meeting link starting with https:// or http:// (max 500 characters).',
+      };
+    }
+  }
+
+  try {
+    const client = requireClient();
+    const { data, error } = await client
+      .from('interview_slots')
+      .update({ meeting_link: normalized })
+      .eq('id', slotId)
+      .select('*')
+      .single();
+
+    if (error || !data) {
+      return { ok: false, error: error?.message || 'Failed to save meeting link.' };
+    }
+    return { ok: true, slot: mapInterviewSlot(data as DbInterviewSlotRow) };
+  } catch (err) {
+    return { ok: false, error: (err as Error).message || 'Failed to save meeting link.' };
+  }
+}
+
+/**
+ * Admin/Manager: cancel a booked interview — either reopen the slot as available or delete it completely.
  */
 export async function sbAdminCancelInterviewBooking(
   slotId: string,
@@ -402,6 +469,7 @@ export async function sbAdminCancelInterviewBooking(
           candidate_email: null,
           candidate_phone: null,
           booked_at: null,
+          meeting_link: null,
         })
         .eq('id', slotId);
 
@@ -454,8 +522,8 @@ export async function sbCreateInterviewNote(
   if (!message) {
     return { ok: false, error: 'Please write a message before sending.' };
   }
-  if (message.length > 2000) {
-    return { ok: false, error: 'Message must be 2,000 characters or fewer.' };
+  if (message.length > 20000) {
+    return { ok: false, error: 'Message or transcript must be 20,000 characters or fewer.' };
   }
   if (subject.length > 160) {
     return { ok: false, error: 'Subject must be 160 characters or fewer.' };

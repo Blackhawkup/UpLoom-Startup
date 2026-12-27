@@ -5,6 +5,8 @@ import {
   Check,
   Clock,
   ExternalLink,
+  Link2,
+  Lock,
   Mail,
   MessageSquare,
   Phone,
@@ -15,15 +17,18 @@ import {
   RotateCcw,
   Send,
   ShieldCheck,
+  Video,
 } from 'lucide-react';
 import { InterviewSlot } from '../../types/timeslot';
 import {
+  sanitizeMeetingLink,
   sbAdminBulkOpenInterviewSlots,
   sbAdminCancelInterviewBooking,
   sbAdminClearAvailableSlotsForDate,
   sbAdminFetchAllInterviewSlots,
   sbAdminOpenInterviewSlot,
   sbAdminRemoveAvailableSlot,
+  sbUpdateSlotMeetingLink,
 } from '../../services/timeslotStore';
 import { formatDateTime, sanitizeMailtoHref, sanitizeTelHref } from '../../utils/crypto';
 import {
@@ -41,6 +46,8 @@ import {
 import { ConfirmDialog, CopyButton, PortalModal } from './StatusBadge';
 
 interface InterviewSlotsPanelProps {
+  currentUserId?: string;
+  currentRole?: 'admin' | 'manager';
   onShowToast: (msg: string) => void;
   onUpcomingBookedCountChange?: (count: number) => void;
   onUpcomingOpenCountChange?: (count: number) => void;
@@ -58,12 +65,22 @@ function getCreatorShortName(name: string | null | undefined): string {
 type BookingFilter = 'upcoming' | 'all' | 'past';
 
 export const InterviewSlotsPanel: React.FC<InterviewSlotsPanelProps> = ({
+  currentUserId,
+  currentRole = 'admin',
   onShowToast,
   onUpcomingBookedCountChange,
   onUpcomingOpenCountChange,
   onSlotsLoaded,
   onSendInfoForSlot,
 }) => {
+  const canModifySlot = useCallback(
+    (slot: InterviewSlot): boolean => {
+      if (currentRole === 'admin') return true;
+      if (!currentUserId) return false;
+      return slot.createdBy === currentUserId;
+    },
+    [currentRole, currentUserId]
+  );
   const todayKey = useMemo(() => getTodayISTDateKey(), []);
   const [slots, setSlots] = useState<InterviewSlot[]>([]);
   const [loading, setLoading] = useState(true);
@@ -86,6 +103,14 @@ export const InterviewSlotsPanel: React.FC<InterviewSlotsPanelProps> = ({
   } | null>(null);
   const [clearDateConfirm, setClearDateConfirm] = useState(false);
   const [actionBusy, setActionBusy] = useState(false);
+  const [meetingLinkInput, setMeetingLinkInput] = useState('');
+  const [meetingLinkError, setMeetingLinkError] = useState<string | null>(null);
+  const [savingLink, setSavingLink] = useState(false);
+
+  useEffect(() => {
+    setMeetingLinkInput(detailSlot?.meetingLink || '');
+    setMeetingLinkError(null);
+  }, [detailSlot?.id, detailSlot?.meetingLink]);
 
   const shareUrl = `${window.location.origin}/timeslot`;
 
@@ -216,6 +241,14 @@ export const InterviewSlotsPanel: React.FC<InterviewSlotsPanelProps> = ({
     [slots, selectedDate]
   );
 
+  const selectedDateClearableOpenCount = useMemo(
+    () =>
+      slots.filter(
+        (s) => s.slotDate === selectedDate && s.status === 'available' && canModifySlot(s)
+      ).length,
+    [slots, selectedDate, canModifySlot]
+  );
+
   const selectedDateBookedCount = useMemo(
     () => slots.filter((s) => s.slotDate === selectedDate && s.status === 'booked').length,
     [slots, selectedDate]
@@ -227,6 +260,13 @@ export const InterviewSlotsPanel: React.FC<InterviewSlotsPanelProps> = ({
 
     if (existing?.status === 'booked') {
       setDetailSlot(existing);
+      return;
+    }
+
+    if (existing && existing.status === 'available' && !canModifySlot(existing)) {
+      onShowToast(
+        `This slot was opened by ${existing.createdByName || 'an admin'} and cannot be removed.`
+      );
       return;
     }
 
@@ -297,12 +337,20 @@ export const InterviewSlotsPanel: React.FC<InterviewSlotsPanelProps> = ({
     if (actionBusy) return;
     setActionBusy(true);
     try {
-      const res = await sbAdminClearAvailableSlotsForDate(selectedDate);
+      const onlyOwnId = currentRole === 'manager' ? currentUserId : undefined;
+      const res = await sbAdminClearAvailableSlotsForDate(selectedDate, onlyOwnId);
       if (!res.ok) {
         onShowToast(res.error);
       } else {
         setSlots((prev) =>
-          prev.filter((s) => !(s.slotDate === selectedDate && s.status === 'available'))
+          prev.filter(
+            (s) =>
+              !(
+                s.slotDate === selectedDate &&
+                s.status === 'available' &&
+                (!onlyOwnId || s.createdBy === onlyOwnId)
+              )
+          )
         );
         onShowToast(
           `Cleared ${res.removedCount} open slot${res.removedCount === 1 ? '' : 's'} on ${formatDateKey(selectedDate)}.`
@@ -311,6 +359,27 @@ export const InterviewSlotsPanel: React.FC<InterviewSlotsPanelProps> = ({
       setClearDateConfirm(false);
     } finally {
       setActionBusy(false);
+    }
+  };
+
+  const handleSaveMeetingLink = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    if (!detailSlot || savingLink) return;
+    setMeetingLinkError(null);
+    setSavingLink(true);
+    try {
+      const res = await sbUpdateSlotMeetingLink(detailSlot.id, meetingLinkInput);
+      if (!res.ok) {
+        setMeetingLinkError(res.error);
+        return;
+      }
+      setSlots((prev) => prev.map((s) => (s.id === res.slot.id ? res.slot : s)));
+      setDetailSlot(res.slot);
+      onShowToast(
+        res.slot.meetingLink ? 'Meeting link saved.' : 'Meeting link cleared.'
+      );
+    } finally {
+      setSavingLink(false);
     }
   };
 
@@ -415,6 +484,48 @@ export const InterviewSlotsPanel: React.FC<InterviewSlotsPanelProps> = ({
                 </span>
               )}
             </div>
+
+            {/* Optional Meeting Link Row */}
+            {(() => {
+              const safeHref = sanitizeMeetingLink(slot.meetingLink);
+              if (safeHref) {
+                return (
+                  <div className="flex flex-wrap items-center gap-2 pt-1">
+                    <a
+                      href={safeHref}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-950 bg-uploom-500 hover:bg-uploom-400 rounded-xl shadow-sm transition-colors"
+                    >
+                      <Video className="w-3.5 h-3.5" />
+                      <span>Join Meeting</span>
+                      <ExternalLink className="w-3 h-3" />
+                    </a>
+                    <CopyButton text={safeHref} label="Copy Link" />
+                    <button
+                      type="button"
+                      onClick={() => setDetailSlot(slot)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-gray-600 bg-white hover:bg-gray-50 border border-gray-200 rounded-lg transition-colors"
+                    >
+                      <Link2 className="w-3 h-3" />
+                      <span>Edit Link</span>
+                    </button>
+                  </div>
+                );
+              }
+              return (
+                <div className="pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setDetailSlot(slot)}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold text-gray-600 bg-[#FAFBFC] hover:bg-uploom-50 hover:text-uploom-800 hover:border-uploom-300 border border-dashed border-gray-300 rounded-lg transition-colors"
+                  >
+                    <Link2 className="w-3.5 h-3.5" />
+                    <span>Add Meeting Link (optional)</span>
+                  </button>
+                </div>
+              );
+            })()}
           </div>
 
           <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -425,27 +536,31 @@ export const InterviewSlotsPanel: React.FC<InterviewSlotsPanelProps> = ({
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-indigo-800 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 rounded-xl transition-colors"
               >
                 <Send className="w-3.5 h-3.5" />
-                <span>Send Info to Admin</span>
+                <span>Send Update</span>
               </button>
             )}
-            {!isPast && (
-              <button
-                type="button"
-                onClick={() => setCancelTarget({ slot, mode: 'reopen' })}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-amber-800 bg-amber-50 hover:bg-amber-100 border border-amber-200 rounded-xl transition-colors"
-              >
-                <RotateCcw className="w-3.5 h-3.5" />
-                <span>Reopen Slot</span>
-              </button>
+            {canModifySlot(slot) && (
+              <>
+                {!isPast && (
+                  <button
+                    type="button"
+                    onClick={() => setCancelTarget({ slot, mode: 'reopen' })}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-amber-800 bg-amber-50 hover:bg-amber-100 border border-amber-200 rounded-xl transition-colors"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    <span>Reopen Slot</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setCancelTarget({ slot, mode: 'delete' })}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200/80 rounded-xl transition-colors"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>Remove</span>
+                </button>
+              </>
             )}
-            <button
-              type="button"
-              onClick={() => setCancelTarget({ slot, mode: 'delete' })}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200/80 rounded-xl transition-colors"
-            >
-              <Trash2 className="w-3.5 h-3.5" />
-              <span>Remove</span>
-            </button>
           </div>
         </div>
       </div>
@@ -746,14 +861,16 @@ export const InterviewSlotsPanel: React.FC<InterviewSlotsPanelProps> = ({
             >
               {showFullDay ? 'Show 9 AM – 9 PM' : 'Show Full 24h'}
             </button>
-            {selectedDateOpenCount > 0 && (
+            {selectedDateClearableOpenCount > 0 && (
               <button
                 type="button"
                 disabled={bulkBusy}
                 onClick={() => setClearDateConfirm(true)}
                 className="px-2.5 py-1.5 text-[11px] font-semibold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200/80 disabled:opacity-50 rounded-lg transition-colors"
               >
-                Clear Open
+                {currentRole === 'manager'
+                  ? `Clear My Open (${selectedDateClearableOpenCount})`
+                  : 'Clear Open'}
               </button>
             )}
           </div>
@@ -811,22 +928,33 @@ export const InterviewSlotsPanel: React.FC<InterviewSlotsPanelProps> = ({
             }
 
             if (slot?.status === 'available') {
+              const editable = canModifySlot(slot);
               return (
                 <button
                   key={timeHHMM}
                   type="button"
-                  disabled={isBusy || bulkBusy}
+                  disabled={!editable || isBusy || bulkBusy}
                   onClick={() => void handleSlotClick(timeHHMM)}
                   title={
                     slot.createdByName
-                      ? `Opened by ${slot.createdByName} (${slot.createdByRole === 'admin' ? 'Admin' : 'Manager'})`
+                      ? editable
+                        ? `Opened by ${slot.createdByName} (${slot.createdByRole === 'admin' ? 'Admin' : 'Manager'}) · click to close`
+                        : `Opened by ${slot.createdByName} (${slot.createdByRole === 'admin' ? 'Admin' : 'Manager'}) · view only`
                       : 'Available for booking'
                   }
-                  className="p-2.5 rounded-xl bg-uploom-50 border-2 border-uploom-400 text-uploom-950 text-left hover:bg-uploom-100 disabled:opacity-60 transition-all"
+                  className={`p-2.5 rounded-xl border-2 text-left transition-all ${
+                    editable
+                      ? 'bg-uploom-50 border-uploom-400 text-uploom-950 hover:bg-uploom-100 disabled:opacity-60'
+                      : 'bg-uploom-50/50 border-uploom-200 text-uploom-900 cursor-not-allowed'
+                  }`}
                 >
                   <div className="flex items-center justify-between gap-1">
                     <span className="font-mono text-xs font-bold">{formatTime12h(timeHHMM)}</span>
-                    <Check className="w-3.5 h-3.5 text-uploom-600 shrink-0" />
+                    {editable ? (
+                      <Check className="w-3.5 h-3.5 text-uploom-600 shrink-0" />
+                    ) : (
+                      <Lock className="w-3 h-3 text-uploom-500/80 shrink-0" />
+                    )}
                   </div>
                   <p className="text-[10px] font-mono uppercase tracking-wider text-uploom-800 mt-0.5">
                     {isPast ? 'Expired' : 'Available'}
@@ -949,10 +1077,64 @@ export const InterviewSlotsPanel: React.FC<InterviewSlotsPanelProps> = ({
               )}
             </div>
 
+            {/* Optional Meeting Link Editor (Accessible to both Admin & Manager) */}
+            <form
+              onSubmit={(e) => void handleSaveMeetingLink(e)}
+              className="p-4 rounded-xl bg-uploom-50/50 border border-uploom-200/80 space-y-2.5"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <label
+                  htmlFor="slot-meeting-link"
+                  className="inline-flex items-center gap-1.5 text-[11px] font-mono uppercase tracking-wider font-semibold text-uploom-900"
+                >
+                  <Video className="w-3.5 h-3.5 text-uploom-700" />
+                  <span>Meeting Link (Optional)</span>
+                </label>
+                {sanitizeMeetingLink(detailSlot.meetingLink) && (
+                  <a
+                    href={sanitizeMeetingLink(detailSlot.meetingLink) as string}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 text-xs font-semibold text-uploom-800 hover:underline"
+                  >
+                    <span>Join</span>
+                    <ExternalLink className="w-3 h-3" />
+                  </a>
+                )}
+              </div>
+              <div className="flex flex-col sm:flex-row gap-2">
+                <input
+                  id="slot-meeting-link"
+                  type="url"
+                  value={meetingLinkInput}
+                  onChange={(e) => {
+                    setMeetingLinkInput(e.target.value);
+                    if (meetingLinkError) setMeetingLinkError(null);
+                  }}
+                  placeholder="https://meet.google.com/abc-defg-hij"
+                  className="flex-1 min-w-0 px-3 py-2 text-sm bg-white border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-uploom-500/30 focus:border-uploom-500"
+                />
+                <button
+                  type="submit"
+                  disabled={savingLink}
+                  className="px-4 py-2 text-xs font-semibold text-slate-950 bg-uploom-500 hover:bg-uploom-400 disabled:opacity-60 rounded-xl transition-colors shrink-0"
+                >
+                  {savingLink ? 'Saving...' : 'Save Link'}
+                </button>
+              </div>
+              {meetingLinkError ? (
+                <p className="text-xs text-rose-700 font-medium">{meetingLinkError}</p>
+              ) : (
+                <p className="text-[11px] text-gray-500">
+                  Paste a Google Meet, Zoom, or Teams link so anyone with portal access can join. Leave empty to remove.
+                </p>
+              )}
+            </form>
+
             <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
               <CopyButton
                 label="Copy Details"
-                text={`Meeting: ${detailSlot.candidateName}\nTopic: ${detailSlot.topic}\nDate: ${formatDateKey(detailSlot.slotDate)}\nTime: ${formatSlotRange(detailSlot.startTime)} IST\nEmail: ${detailSlot.candidateEmail}\nPhone: ${detailSlot.candidatePhone}`}
+                text={`Meeting: ${detailSlot.candidateName}\nTopic: ${detailSlot.topic}\nDate: ${formatDateKey(detailSlot.slotDate)}\nTime: ${formatSlotRange(detailSlot.startTime)} IST\nEmail: ${detailSlot.candidateEmail}\nPhone: ${detailSlot.candidatePhone}${sanitizeMeetingLink(detailSlot.meetingLink) ? `\nMeeting Link: ${sanitizeMeetingLink(detailSlot.meetingLink)}` : ''}`}
               />
               <div className="flex flex-wrap items-center gap-2">
                 {onSendInfoForSlot && (
@@ -966,27 +1148,31 @@ export const InterviewSlotsPanel: React.FC<InterviewSlotsPanelProps> = ({
                     className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-indigo-800 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 rounded-xl transition-colors"
                   >
                     <Send className="w-3.5 h-3.5" />
-                    <span>Send Info</span>
+                    <span>Send Update</span>
                   </button>
                 )}
-                {new Date(detailSlot.endsAt).getTime() > nowMs && (
-                  <button
-                    type="button"
-                    onClick={() => setCancelTarget({ slot: detailSlot, mode: 'reopen' })}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-amber-800 bg-amber-50 hover:bg-amber-100 border border-amber-200 rounded-xl transition-colors"
-                  >
-                    <RotateCcw className="w-3.5 h-3.5" />
-                    <span>Cancel & Reopen</span>
-                  </button>
+                {canModifySlot(detailSlot) && (
+                  <>
+                    {new Date(detailSlot.endsAt).getTime() > nowMs && (
+                      <button
+                        type="button"
+                        onClick={() => setCancelTarget({ slot: detailSlot, mode: 'reopen' })}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-amber-800 bg-amber-50 hover:bg-amber-100 border border-amber-200 rounded-xl transition-colors"
+                      >
+                        <RotateCcw className="w-3.5 h-3.5" />
+                        <span>Cancel & Reopen</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setCancelTarget({ slot: detailSlot, mode: 'delete' })}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 rounded-xl transition-colors"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>Cancel & Remove</span>
+                    </button>
+                  </>
                 )}
-                <button
-                  type="button"
-                  onClick={() => setCancelTarget({ slot: detailSlot, mode: 'delete' })}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 rounded-xl transition-colors"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                  <span>Cancel & Remove</span>
-                </button>
               </div>
             </div>
           </div>
@@ -1018,11 +1204,15 @@ export const InterviewSlotsPanel: React.FC<InterviewSlotsPanelProps> = ({
       {/* Clear Open Slots Confirm Dialog */}
       <ConfirmDialog
         open={clearDateConfirm}
-        title="Clear Open Slots"
+        title={currentRole === 'manager' ? 'Clear My Open Slots' : 'Clear Open Slots'}
         tone="warning"
         busy={actionBusy}
-        description={`Remove all ${selectedDateOpenCount} unbooked open slot${selectedDateOpenCount === 1 ? '' : 's'} on ${formatDateKey(selectedDate)}? Booked meetings will NOT be affected.`}
-        confirmLabel="Clear Open Slots"
+        description={`Remove all ${selectedDateClearableOpenCount} of ${
+          currentRole === 'manager' ? 'your ' : ''
+        }unbooked open slot${selectedDateClearableOpenCount === 1 ? '' : 's'} on ${formatDateKey(selectedDate)}? Booked meetings${
+          currentRole === 'manager' ? ' and slots opened by others' : ''
+        } will NOT be affected.`}
+        confirmLabel={currentRole === 'manager' ? 'Clear My Open' : 'Clear Open Slots'}
         onConfirm={() => void handleConfirmClearDate()}
         onCancel={() => setClearDateConfirm(false)}
       />

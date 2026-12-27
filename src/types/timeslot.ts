@@ -15,6 +15,7 @@ export interface InterviewSlot extends AvailableInterviewSlot {
   candidateEmail: string | null;
   candidatePhone: string | null;
   bookedAt: string | null;
+  meetingLink: string | null;
   createdBy: string | null;
   createdByName: string | null;
   createdByRole: 'admin' | 'manager' | null;

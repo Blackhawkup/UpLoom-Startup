@@ -187,20 +187,20 @@ export const ManagerDashboard: React.FC<ManagerDashboardProps> = ({
               </div>
               <div className="min-w-0">
                 <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-indigo-800">
-                  Update Your Head (Admin)
+                  Meeting Updates & Transcripts
                 </span>
                 <p className="text-sm sm:text-base font-bold text-gray-950 mt-0.5">
-                  Send interview or meeting notes
+                  Send update about meeting or transcript
                 </p>
                 <p className="text-xs text-gray-500 mt-0.5">
                   {unreadSentCount > 0
-                    ? `${unreadSentCount} sent message${unreadSentCount === 1 ? '' : 's'} awaiting admin review`
-                    : 'Share updates, feedback, or reschedules'}
+                    ? `${unreadSentCount} sent update${unreadSentCount === 1 ? '' : 's'} pending review`
+                    : 'Share what happened or paste a transcript'}
                 </p>
               </div>
             </div>
             <div className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-indigo-950 text-white text-xs font-semibold group-hover:bg-indigo-800 transition-colors self-start sm:self-center shrink-0">
-              <span>Message Admin</span>
+              <span>Send Update</span>
               <ArrowRight className="w-3.5 h-3.5 transition-transform group-hover:translate-x-0.5" />
             </div>
           </button>
@@ -241,7 +241,7 @@ export const ManagerDashboard: React.FC<ManagerDashboardProps> = ({
             }`}
           >
             <MessageSquare className="w-4 h-4" />
-            <span>Messages to Admin</span>
+            <span>Updates & Transcripts</span>
             {unreadSentCount > 0 && (
               <span
                 className={`px-2 py-0.5 rounded-full text-[11px] font-mono font-bold ${
@@ -259,6 +259,8 @@ export const ManagerDashboard: React.FC<ManagerDashboardProps> = ({
         {/* Content */}
         {activeTab === 'slots' ? (
           <InterviewSlotsPanel
+            currentUserId={manager.id}
+            currentRole="manager"
             onShowToast={showToast}
             onUpcomingBookedCountChange={setUpcomingBookedCount}
             onUpcomingOpenCountChange={setUpcomingOpenCount}

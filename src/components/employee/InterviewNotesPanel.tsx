@@ -72,12 +72,6 @@ export const InterviewNotesPanel: React.FC<InterviewNotesPanelProps> = ({
     return map;
   }, [slots]);
 
-  const selectableSlots = useMemo(() => {
-    const booked = slots.filter((s) => s.status === 'booked');
-    const available = slots.filter((s) => s.status === 'available');
-    return [...booked, ...available];
-  }, [slots]);
-
   const loadNotes = useCallback(
     async (silent = false) => {
       if (silent) setRefreshing(true);
@@ -203,12 +197,14 @@ export const InterviewNotesPanel: React.FC<InterviewNotesPanelProps> = ({
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <h2 className="text-lg sm:text-xl font-bold text-gray-950">
-            {mode === 'manager' ? 'Send Info to Admin' : 'Messages from Managers'}
+            {mode === 'manager'
+              ? 'Send Update or Meeting Transcript'
+              : 'Meeting Updates & Transcripts'}
           </h2>
           <p className="text-xs sm:text-sm text-gray-500 mt-0.5">
             {mode === 'manager'
-              ? 'Share updates, candidate notes, rescheduling requests, or feedback regarding interviews and meetings directly with the admin.'
-              : 'Review updates and notes sent by managers regarding interviews and scheduled meetings.'}
+              ? 'Share what happened in a meeting, send an update, or paste the meeting transcript.'
+              : 'Review updates and meeting transcripts submitted by the management team.'}
           </p>
         </div>
 
@@ -234,54 +230,55 @@ export const InterviewNotesPanel: React.FC<InterviewNotesPanelProps> = ({
               <Send className="w-4 h-4" />
             </div>
             <div>
-              <h3 className="text-sm sm:text-base font-bold text-gray-950">New Update for Admin</h3>
-              <p className="text-xs text-gray-500">Optionally link this note to a specific interview or meeting slot.</p>
+              <h3 className="text-sm sm:text-base font-bold text-gray-950">
+                New Meeting Update / Transcript
+              </h3>
+              <p className="text-xs text-gray-500">
+                Enter a subject and the update or transcript of what happened.
+              </p>
             </div>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div>
-              <label
-                htmlFor="note-slot-select"
-                className="block text-xs font-mono uppercase tracking-wider font-semibold text-gray-600 mb-1.5"
-              >
-                Related Meeting / Slot (Optional)
-              </label>
-              <select
-                id="note-slot-select"
-                value={selectedSlotId}
-                onChange={(e) => setSelectedSlotId(e.target.value)}
-                className="w-full px-3.5 py-2.5 text-sm text-gray-950 bg-[#FAFBFC] border border-gray-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-uploom-500/30 focus:border-uploom-500"
-              >
-                <option value="">General update (no specific slot)</option>
-                {selectableSlots.map((slot) => (
-                  <option key={slot.id} value={slot.id}>
-                    {formatDateKey(slot.slotDate)} · {formatSlotRange(slot.startTime)} —{' '}
-                    {slot.status === 'booked'
-                      ? `${slot.candidateName} (${slot.topic})`
-                      : 'Open Slot'}
-                  </option>
-                ))}
-              </select>
-            </div>
+          {selectedSlotId && slotMap.get(selectedSlotId) && (() => {
+            const linked = slotMap.get(selectedSlotId)!;
+            return (
+              <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-xl bg-slate-950 text-white text-xs font-mono">
+                <span className="inline-flex flex-wrap items-center gap-1.5">
+                  <Calendar className="w-3.5 h-3.5 text-uploom-400 shrink-0" />
+                  <span>
+                    {formatDateKey(linked.slotDate)} · {formatSlotRange(linked.startTime)}
+                  </span>
+                  {linked.candidateName && (
+                    <span className="text-uploom-300">· {linked.candidateName}</span>
+                  )}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setSelectedSlotId('')}
+                  className="text-slate-300 hover:text-white underline text-[11px]"
+                >
+                  Clear
+                </button>
+              </div>
+            );
+          })()}
 
-            <div>
-              <label
-                htmlFor="note-subject"
-                className="block text-xs font-mono uppercase tracking-wider font-semibold text-gray-600 mb-1.5"
-              >
-                Subject (Optional)
-              </label>
-              <input
-                id="note-subject"
-                type="text"
-                maxLength={160}
-                value={subject}
-                onChange={(e) => setSubject(e.target.value)}
-                placeholder="e.g. Candidate asked to reschedule"
-                className="w-full px-3.5 py-2.5 text-sm text-gray-950 bg-[#FAFBFC] border border-gray-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-uploom-500/30 focus:border-uploom-500"
-              />
-            </div>
+          <div>
+            <label
+              htmlFor="note-subject"
+              className="block text-xs font-mono uppercase tracking-wider font-semibold text-gray-600 mb-1.5"
+            >
+              Subject
+            </label>
+            <input
+              id="note-subject"
+              type="text"
+              maxLength={160}
+              value={subject}
+              onChange={(e) => setSubject(e.target.value)}
+              placeholder="e.g. Call with Rahul — next steps"
+              className="w-full px-3.5 py-2.5 text-sm text-gray-950 bg-[#FAFBFC] border border-gray-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-uploom-500/30 focus:border-uploom-500"
+            />
           </div>
 
           <div>
@@ -289,23 +286,23 @@ export const InterviewNotesPanel: React.FC<InterviewNotesPanelProps> = ({
               htmlFor="note-message"
               className="block text-xs font-mono uppercase tracking-wider font-semibold text-gray-600 mb-1.5"
             >
-              Message <span className="text-rose-500">*</span>
+              Message / Transcript <span className="text-rose-500">*</span>
             </label>
             <textarea
               id="note-message"
-              rows={4}
-              maxLength={2000}
+              rows={5}
+              maxLength={20000}
               value={message}
               onChange={(e) => {
                 setMessage(e.target.value);
                 if (sendError) setSendError(null);
               }}
-              placeholder="Write any important info, interview feedback, timing changes, or questions for the admin..."
+              placeholder="Write what happened in the meeting or paste the transcript here..."
               className="w-full px-3.5 py-2.5 text-sm text-gray-950 bg-[#FAFBFC] border border-gray-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-uploom-500/30 focus:border-uploom-500 resize-y"
             />
             <div className="flex items-center justify-between text-[11px] text-gray-400 mt-1">
-              <span>Only visible to you and the UpLoom admin.</span>
-              <span className="font-mono">{message.length}/2000</span>
+              <span>Visible to you and the admin.</span>
+              <span className="font-mono">{message.length}/20000</span>
             </div>
           </div>
 
@@ -322,7 +319,7 @@ export const InterviewNotesPanel: React.FC<InterviewNotesPanelProps> = ({
               className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold text-slate-950 bg-uploom-500 hover:bg-uploom-400 disabled:opacity-60 rounded-full shadow-sm transition-colors"
             >
               <Send className="w-4 h-4" />
-              <span>{sending ? 'Sending...' : 'Send to Admin'}</span>
+              <span>{sending ? 'Sending...' : 'Send Update'}</span>
             </button>
           </div>
         </form>
