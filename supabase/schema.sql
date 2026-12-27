@@ -14,14 +14,19 @@ create table if not exists public.profiles (
   id uuid primary key references auth.users(id) on delete cascade,
   email text not null unique,
   role text not null check (role in ('admin', 'manager', 'employee')) default 'employee',
-  department text not null check (department in ('Sales')) default 'Sales',
+  department text not null check (department in ('Sales', 'Management')) default 'Sales',
   full_name text not null default '',
   phone text not null default '',
   needs_onboarding boolean not null default true,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
   deleted_at timestamptz,
-  purge_at timestamptz
+  purge_at timestamptz,
+  constraint profiles_department_role_match check (
+    role = 'admin'
+    or (department = 'Sales' and role = 'employee')
+    or (department = 'Management' and role = 'manager')
+  )
 );
 
 create index if not exists idx_profiles_role on public.profiles(role);

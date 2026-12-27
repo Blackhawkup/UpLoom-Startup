@@ -1,5 +1,6 @@
 import {
   CreateEmployeeInput,
+  EmployeeDepartment,
   EmployeeRecord,
   EmployeeStoreData,
   LeadRecord,
@@ -13,7 +14,7 @@ interface DbProfileRow {
   id: string;
   email: string;
   role: 'admin' | 'manager' | 'employee';
-  department: 'Sales';
+  department: EmployeeDepartment;
   full_name: string;
   phone: string;
   needs_onboarding: boolean;
@@ -394,7 +395,6 @@ export async function sbCreateEmployee(
   const res = await callAdminEdgeFunction<{ employee: DbProfileRow }>('POST', {
     email,
     password: input.password,
-    role: input.role || 'employee',
     department: input.department || 'Sales',
   });
   if (!res.ok) return res;

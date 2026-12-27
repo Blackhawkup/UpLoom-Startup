@@ -110,7 +110,11 @@ Deno.serve(async (req: Request) => {
       const email = String(body.email || "").trim().toLowerCase();
       const password = String(body.password || "");
       const department = String(body.department || "Sales");
-      const role = String(body.role || "employee");
+      const departmentRoleMap: Record<string, "employee" | "manager"> = {
+        Sales: "employee",
+        Management: "manager",
+      };
+      const role = departmentRoleMap[department];
 
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
         return jsonResponse(req, 400, { error: "Please provide a valid email address." });
@@ -118,10 +122,7 @@ Deno.serve(async (req: Request) => {
       if (password.length < 8) {
         return jsonResponse(req, 400, { error: "Password must be at least 8 characters long." });
       }
-      if (role !== "employee" && role !== "manager") {
-        return jsonResponse(req, 400, { error: "Role must be employee or manager." });
-      }
-      if (department !== "Sales") {
+      if (!role) {
         return jsonResponse(req, 400, { error: "Unsupported department." });
       }
 

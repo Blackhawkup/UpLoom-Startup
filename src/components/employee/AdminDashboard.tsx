@@ -29,12 +29,14 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import {
+  DEPARTMENT_OPTIONS,
   EmployeeDepartment,
   EmployeeRecord,
   EmployeeStoreData,
   LeadRecord,
   LeadStatus,
   RETENTION_DAYS,
+  getDepartmentConfig,
 } from '../../types/employee';
 import { computeEmployeeStats } from '../../services/employeeStore';
 import {
@@ -90,9 +92,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [leadSearch, setLeadSearch] = useState('');
   const [toast, setToast] = useState<string | null>(null);
 
-  // Add Account modal state (employee or manager)
+  // Add Account modal state (department automatically determines account type)
   const [addModalOpen, setAddModalOpen] = useState(false);
-  const [newEmpRole, setNewEmpRole] = useState<'employee' | 'manager'>('employee');
   const [newEmpEmail, setNewEmpEmail] = useState('');
   const [newEmpPassword, setNewEmpPassword] = useState('');
   const [newEmpShowPw, setNewEmpShowPw] = useState(true);
@@ -102,8 +103,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [createdCredentials, setCreatedCredentials] = useState<{
     email: string;
     password: string;
-    role: 'employee' | 'manager';
-    department: string;
+    department: EmployeeDepartment;
   } | null>(null);
 
   // Approve / Payout modal state
@@ -261,12 +261,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     });
   }, [store.leads, activeEmployeeIds, leadFilter, leadSearch, employeeMap]);
 
-  const openAddEmployeeModal = (defaultRole: 'employee' | 'manager' = 'employee') => {
-    setNewEmpRole(defaultRole);
+  const openAddEmployeeModal = (defaultDepartment: EmployeeDepartment = 'Sales') => {
     setNewEmpEmail('');
     setNewEmpPassword(generateTempPassword(12));
     setNewEmpShowPw(true);
-    setNewEmpDept('Sales');
+    setNewEmpDept(defaultDepartment);
     setNewEmpError(null);
     setCreatedCredentials(null);
     setAddModalOpen(true);
@@ -280,7 +279,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       const res = await sbCreateEmployee({
         email: newEmpEmail,
         password: newEmpPassword,
-        role: newEmpRole,
         department: newEmpDept,
       });
       if (!res.ok) {
@@ -291,11 +289,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       setCreatedCredentials({
         email: res.employee.email,
         password: newEmpPassword,
-        role: res.employee.role,
         department: res.employee.department,
       });
       showToast(
-        `${res.employee.role === 'manager' ? 'Manager' : 'Employee'} account created for ${res.employee.email}`
+        `${res.employee.department} account created for ${res.employee.email}`
       );
     } finally {
       setCreatingEmp(false);
@@ -1170,7 +1167,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               <button
                 type="button"
                 onClick={() =>
-                  openAddEmployeeModal(activeTab === 'managers' ? 'manager' : 'employee')
+                  openAddEmployeeModal(activeTab === 'managers' ? 'Management' : 'Sales')
                 }
                 className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold text-slate-950 bg-uploom-500 hover:bg-uploom-400 rounded-full shadow-[0_4px_14px_-2px_rgba(0,209,178,0.4)] transition-all shrink-0 self-start sm:self-auto"
               >
@@ -1217,7 +1214,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     {activeEmployees.length === 0 && (
                       <button
                         type="button"
-                        onClick={() => openAddEmployeeModal('employee')}
+                        onClick={() => openAddEmployeeModal('Sales')}
                         className="mt-5 inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold text-slate-950 bg-uploom-500 hover:bg-uploom-400 rounded-full shadow-sm transition-colors"
                       >
                         <UserPlus className="w-4 h-4" />
@@ -1370,7 +1367,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     {activeManagers.length === 0 && (
                       <button
                         type="button"
-                        onClick={() => openAddEmployeeModal('manager')}
+                        onClick={() => openAddEmployeeModal('Management')}
                         className="mt-5 inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold text-slate-950 bg-uploom-500 hover:bg-uploom-400 rounded-full shadow-sm transition-colors"
                       >
                         <UserPlus className="w-4 h-4" />
@@ -1713,134 +1710,118 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         )}
       </main>
 
-      {/* Add Account Modal (Sales Employee or Manager) */}
+      {/* Add Account Modal (department automatically determines account type) */}
       <PortalModal
         open={addModalOpen}
         onClose={() => setAddModalOpen(false)}
         title={
           createdCredentials
-            ? `${createdCredentials.role === 'manager' ? 'Manager' : 'Employee'} Account Ready`
-            : newEmpRole === 'manager'
-            ? 'Add New Manager'
-            : 'Add New Employee'
+            ? `${createdCredentials.department} Account Ready`
+            : 'Add Team Member'
         }
         subtitle={
           createdCredentials
             ? 'Share these login details so they can complete first-time setup.'
-            : 'Create login credentials for a new team member. They will enter their name and phone on first login.'
+            : 'Choose a department — the matching account type and portal permissions are assigned automatically.'
         }
       >
-        {createdCredentials ? (
-          <div className="space-y-5">
-            <div className="p-4 rounded-xl bg-uploom-50 border border-uploom-200 space-y-2.5 text-sm">
-              <div className="flex items-center justify-between gap-2">
-                <span className="font-mono text-xs uppercase text-uploom-800">Account Type</span>
-                <span className="font-semibold text-uploom-950">
-                  {createdCredentials.role === 'manager'
-                    ? 'Manager'
-                    : `Employee · ${createdCredentials.department}`}
-                </span>
+        {createdCredentials ? (() => {
+          const deptCfg = getDepartmentConfig(createdCredentials.department);
+          return (
+            <div className="space-y-5">
+              <div className="p-4 rounded-xl bg-uploom-50 border border-uploom-200 space-y-2.5 text-sm">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-mono text-xs uppercase text-uploom-800">Department</span>
+                  <span className="font-semibold text-uploom-950">
+                    {deptCfg.label}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-mono text-xs uppercase text-uploom-800">Auto-Assigned</span>
+                  <span className="font-semibold text-uploom-950">
+                    {deptCfg.accountLabel}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-mono text-xs uppercase text-uploom-800">Email</span>
+                  <span className="font-mono font-semibold text-gray-950 break-all">
+                    {createdCredentials.email}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-mono text-xs uppercase text-uploom-800">Password</span>
+                  <span className="font-mono font-semibold text-gray-950">
+                    {createdCredentials.password}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-mono text-xs uppercase text-uploom-800">Portal URL</span>
+                  <span className="font-mono text-xs text-gray-700 break-all">
+                    {`${window.location.origin}/employee`}
+                  </span>
+                </div>
               </div>
-              <div className="flex items-center justify-between gap-2">
-                <span className="font-mono text-xs uppercase text-uploom-800">Email</span>
-                <span className="font-mono font-semibold text-gray-950 break-all">
-                  {createdCredentials.email}
-                </span>
-              </div>
-              <div className="flex items-center justify-between gap-2">
-                <span className="font-mono text-xs uppercase text-uploom-800">Password</span>
-                <span className="font-mono font-semibold text-gray-950">
-                  {createdCredentials.password}
-                </span>
-              </div>
-              <div className="flex items-center justify-between gap-2">
-                <span className="font-mono text-xs uppercase text-uploom-800">Portal URL</span>
-                <span className="font-mono text-xs text-gray-700 break-all">
-                  {`${window.location.origin}/employee`}
-                </span>
-              </div>
-            </div>
 
-            <div className="flex items-center justify-between gap-3">
-              <CopyButton
-                label="Copy Credentials"
-                text={`UpLoom ${
-                  createdCredentials.role === 'manager'
-                    ? 'Manager'
-                    : createdCredentials.department
-                } Portal Login\nURL: ${window.location.origin}/employee\nEmail: ${
-                  createdCredentials.email
-                }\nPassword: ${
-                  createdCredentials.password
-                }\n\nNote: On your first login, you'll be asked to confirm your name, email, and phone number (and optionally reset your password).`}
-              />
-              <button
-                type="button"
-                onClick={() => setAddModalOpen(false)}
-                className="px-5 py-2 text-sm font-semibold text-slate-950 bg-uploom-500 hover:bg-uploom-400 rounded-full transition-colors"
-              >
-                Done
-              </button>
-            </div>
-          </div>
-        ) : (
-          <form onSubmit={handleCreateEmployee} className="space-y-4" noValidate>
-            <div>
-              <label className="block text-xs font-mono uppercase tracking-wider font-semibold text-gray-600 mb-1.5">
-                Account Type
-              </label>
-              <div className="grid grid-cols-2 gap-2">
+              <div className="flex items-center justify-between gap-3">
+                <CopyButton
+                  label="Copy Credentials"
+                  text={`UpLoom ${deptCfg.label} Portal Login (${deptCfg.accountLabel})\nURL: ${window.location.origin}/employee\nEmail: ${createdCredentials.email}\nPassword: ${createdCredentials.password}\n\nNote: On your first login, you'll be asked to confirm your name, email, and phone number (and optionally reset your password).`}
+                />
                 <button
                   type="button"
-                  onClick={() => setNewEmpRole('employee')}
-                  className={`p-3 rounded-xl border text-left transition-all ${
-                    newEmpRole === 'employee'
-                      ? 'bg-uploom-50 border-uploom-500 text-uploom-950'
-                      : 'bg-[#FAFBFC] border-gray-200 text-gray-600 hover:bg-gray-50'
-                  }`}
+                  onClick={() => setAddModalOpen(false)}
+                  className="px-5 py-2 text-sm font-semibold text-slate-950 bg-uploom-500 hover:bg-uploom-400 rounded-full transition-colors"
                 >
-                  <p className="text-sm font-bold">Employee</p>
-                  <p className="text-[11px] opacity-80 mt-0.5">Sales leads & payouts</p>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setNewEmpRole('manager')}
-                  className={`p-3 rounded-xl border text-left transition-all ${
-                    newEmpRole === 'manager'
-                      ? 'bg-indigo-50 border-indigo-500 text-indigo-950'
-                      : 'bg-[#FAFBFC] border-gray-200 text-gray-600 hover:bg-gray-50'
-                  }`}
-                >
-                  <p className="text-sm font-bold">Manager</p>
-                  <p className="text-[11px] opacity-80 mt-0.5">Meeting slots & notes</p>
+                  Done
                 </button>
               </div>
             </div>
-
-            {newEmpRole === 'employee' && (
+          );
+        })() : (() => {
+          const selectedDeptCfg = getDepartmentConfig(newEmpDept);
+          return (
+            <form onSubmit={handleCreateEmployee} className="space-y-4" noValidate>
               <div>
-                <label
-                  htmlFor="add-emp-dept"
-                  className="block text-xs font-mono uppercase tracking-wider font-semibold text-gray-600 mb-1.5"
-                >
+                <label className="block text-xs font-mono uppercase tracking-wider font-semibold text-gray-600 mb-1.5">
                   Department
                 </label>
-                <select
-                  id="add-emp-dept"
-                  value={newEmpDept}
-                  onChange={(e) => setNewEmpDept(e.target.value as EmployeeDepartment)}
-                  className="w-full px-3.5 py-2.5 text-sm text-gray-950 bg-[#FAFBFC] border border-gray-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-uploom-500/30 focus:border-uploom-500"
-                >
-                  <option value="Sales">Sales</option>
-                </select>
+                <div className="grid grid-cols-2 gap-2">
+                  {DEPARTMENT_OPTIONS.map((dept) => {
+                    const isSelected = newEmpDept === dept.id;
+                    const isMgmt = dept.id === 'Management';
+                    return (
+                      <button
+                        key={dept.id}
+                        type="button"
+                        onClick={() => setNewEmpDept(dept.id)}
+                        className={`p-3 rounded-xl border text-left transition-all ${
+                          isSelected
+                            ? isMgmt
+                              ? 'bg-indigo-50 border-indigo-500 text-indigo-950'
+                              : 'bg-uploom-50 border-uploom-500 text-uploom-950'
+                            : 'bg-[#FAFBFC] border-gray-200 text-gray-600 hover:bg-gray-50'
+                        }`}
+                      >
+                        <p className="text-sm font-bold">{dept.label}</p>
+                        <p className="text-[11px] opacity-80 mt-0.5">{dept.summary}</p>
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
-            )}
 
-            {newEmpRole === 'manager' && (
-              <div className="p-3 rounded-xl bg-indigo-50/70 border border-indigo-200/80 text-xs text-indigo-900 leading-relaxed">
-                Managers can view booked interviews, open or close meeting slots (tracked with their name), and send notes directly to you.
+              <div
+                className={`p-3 rounded-xl border text-xs leading-relaxed ${
+                  selectedDeptCfg.id === 'Management'
+                    ? 'bg-indigo-50/70 border-indigo-200/80 text-indigo-900'
+                    : 'bg-uploom-50/70 border-uploom-200/80 text-uploom-900'
+                }`}
+              >
+                <span className="font-mono font-semibold uppercase tracking-wider">
+                  {selectedDeptCfg.accountLabel}:
+                </span>{' '}
+                {selectedDeptCfg.description}
               </div>
-            )}
 
             <div>
               <label
@@ -1928,7 +1909,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               </button>
             </div>
           </form>
-        )}
+          );
+        })()}
       </PortalModal>
 
       {/* Approve / Manage Payout Modal */}

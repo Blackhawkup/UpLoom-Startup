@@ -1,6 +1,41 @@
 export type AccountRole = 'admin' | 'manager' | 'employee';
 
-export type EmployeeDepartment = 'Sales';
+export type EmployeeDepartment = 'Sales' | 'Management';
+
+export interface DepartmentConfig {
+  id: EmployeeDepartment;
+  label: string;
+  role: 'employee' | 'manager';
+  accountLabel: string;
+  summary: string;
+  description: string;
+}
+
+export const DEPARTMENT_OPTIONS: readonly DepartmentConfig[] = [
+  {
+    id: 'Sales',
+    label: 'Sales',
+    role: 'employee',
+    accountLabel: 'Employee Account',
+    summary: 'Leads & payouts',
+    description: 'Gets the Sales Employee portal to submit leads and track payouts.',
+  },
+  {
+    id: 'Management',
+    label: 'Management',
+    role: 'manager',
+    accountLabel: 'Manager Account',
+    summary: 'Meeting slots & notes',
+    description:
+      'Gets the Manager portal to view booked interviews, open/close meeting slots (tracked with their name), and send notes to admin.',
+  },
+] as const;
+
+export function getDepartmentConfig(department: EmployeeDepartment): DepartmentConfig {
+  return (
+    DEPARTMENT_OPTIONS.find((opt) => opt.id === department) || DEPARTMENT_OPTIONS[0]
+  );
+}
 
 export type LeadStatus = 'draft' | 'pending' | 'approved' | 'rejected';
 
@@ -76,7 +111,6 @@ export interface EmployeeStats {
 export interface CreateEmployeeInput {
   email: string;
   password: string;
-  role?: 'employee' | 'manager';
   department: EmployeeDepartment;
   fullName?: string;
   phone?: string;
