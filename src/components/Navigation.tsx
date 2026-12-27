@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { UpLoomLogo } from './UpLoomLogo';
-import { Menu, X, ArrowUpRight, Mail, Phone, Home, Compass, Layers, Briefcase, Code2 } from 'lucide-react';
+import { Menu, X, Mail, Phone, Home, Compass, Layers, Briefcase, Code2 } from 'lucide-react';
 import { AnimatePresence, motion } from 'framer-motion';
 
 interface NavigationProps {
@@ -173,10 +173,9 @@ export const Navigation: React.FC<NavigationProps> = ({
               <a
                 href="#contact"
                 onClick={(e) => handleLinkClick(e, '#contact')}
-                className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-semibold whitespace-nowrap shrink-0 text-slate-900 bg-uploom-500 hover:bg-uploom-400 active:scale-95 transition-all duration-200 rounded-full shadow-[0_2px_10px_-2px_rgba(0,209,178,0.4)] hover:shadow-[0_4px_16px_-2px_rgba(0,209,178,0.5)]"
+                className="inline-flex items-center px-4 py-2 text-sm font-semibold whitespace-nowrap shrink-0 text-slate-900 bg-uploom-500 hover:bg-uploom-400 active:scale-95 transition-all duration-200 rounded-full shadow-[0_2px_10px_-2px_rgba(0,209,178,0.4)] hover:shadow-[0_4px_16px_-2px_rgba(0,209,178,0.5)]"
               >
                 <span>Contact Us</span>
-                <ArrowUpRight className="w-4 h-4 shrink-0 text-slate-950" />
               </a>
             </div>
           </nav>
