@@ -3,30 +3,39 @@ import {
   ArrowLeft,
   ArrowRight,
   Archive,
+  BookOpen,
   Building2,
   CheckCircle2,
   Clock,
+  ExternalLink,
   Eye,
   EyeOff,
   IndianRupee,
   KeyRound,
-  LogOut,
+  LayoutDashboard,
   Mail,
   Phone,
   RefreshCw,
   RotateCcw,
   Search,
   Trash2,
+  Upload,
   UserPlus,
   Users,
   XCircle,
   Wallet,
   Calendar,
   CalendarClock,
+  ChevronDown,
   ChevronRight,
   FileText,
   MessageSquare,
   ShieldCheck,
+  Code2,
+  FolderKanban,
+  ListChecks,
+  UserCheck,
+  X,
 } from 'lucide-react';
 import {
   DEPARTMENT_OPTIONS,
@@ -35,10 +44,25 @@ import {
   EmployeeStoreData,
   LeadRecord,
   LeadStatus,
+  ProjectAssignmentRecord,
+  ProjectStageRecord,
   RETENTION_DAYS,
   getDepartmentConfig,
 } from '../../types/employee';
 import { computeEmployeeStats } from '../../services/employeeStore';
+import {
+  sbAssignDeveloperToProject,
+  sbFetchProjectAssignments,
+  sbFetchProjectStages,
+  sbUnassignDeveloperFromProject,
+} from '../../services/projectStore';
+import {
+  HANDBOOK_META,
+  HandbookStatus,
+  sbGetHandbookDownloadUrl,
+  sbGetHandbookStatus,
+  sbUploadHandbook,
+} from '../../services/handbookStore';
 import {
   sbApproveLead,
   sbArchiveOrRestoreEmployee,
@@ -56,8 +80,9 @@ import {
   sanitizeMailtoHref,
   sanitizeTelHref,
 } from '../../utils/crypto';
-import { UpLoomLogo } from '../UpLoomLogo';
 import { ConfirmDialog, CopyButton, LeadStatusBadge, PortalModal } from './StatusBadge';
+import { ProjectTimeline } from './ProjectTimeline';
+import { PortalNavGroup, PortalShell } from './PortalShell';
 import { InterviewSlotsPanel } from './InterviewSlotsPanel';
 import { InterviewNotesPanel } from './InterviewNotesPanel';
 import { InterviewSlot } from '../../types/timeslot';
@@ -73,7 +98,7 @@ interface AdminDashboardProps {
   onBackToSite: () => void;
 }
 
-type AdminTab = 'employees' | 'managers' | 'pending' | 'leads' | 'interviews' | 'archived';
+type AdminTab = 'overview' | 'employees' | 'managers' | 'developers' | 'projects' | 'pending' | 'leads' | 'interviews' | 'archived';
 
 export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   store,
@@ -84,7 +109,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [activeTab, setActiveTab] = useState<AdminTab>(() => {
     const tab = new URLSearchParams(window.location.search).get('tab');
     if (tab === 'meetings' || tab === 'timeslot' || tab === 'interviews') return 'interviews';
-    return 'employees';
+    return 'overview';
   });
   const [selectedEmployeeId, setSelectedEmployeeId] = useState<string | null>(null);
   const [employeeSearch, setEmployeeSearch] = useState('');
@@ -124,11 +149,20 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [purgeEmpTarget, setPurgeEmpTarget] = useState<EmployeeRecord | null>(null);
   const [actionBusy, setActionBusy] = useState(false);
   const [managerSearch, setManagerSearch] = useState('');
+  const [developerSearch, setDeveloperSearch] = useState('');
+  const [projectSearch, setProjectSearch] = useState('');
+  const [projectStages, setProjectStages] = useState<ProjectStageRecord[]>([]);
+  const [projectAssignments, setProjectAssignments] = useState<ProjectAssignmentRecord[]>([]);
+  const [focusedProjectId, setFocusedProjectId] = useState<string | null>(null);
+  const [assignPickerProjectId, setAssignPickerProjectId] = useState<string | null>(null);
   const [upcomingBookedCount, setUpcomingBookedCount] = useState<number>(0);
   const [upcomingOpenCount, setUpcomingOpenCount] = useState<number>(0);
   const [interviewSlots, setInterviewSlots] = useState<InterviewSlot[]>([]);
   const [interviewSubView, setInterviewSubView] = useState<'schedule' | 'notes'>('schedule');
   const [unreadNotesCount, setUnreadNotesCount] = useState<number>(0);
+  const [handbookStatus, setHandbookStatus] = useState<HandbookStatus | null>(null);
+  const [handbookBusy, setHandbookBusy] = useState(false);
+  const handbookInputRef = React.useRef<HTMLInputElement | null>(null);
 
   React.useEffect(() => {
     let active = true;
@@ -149,10 +183,56 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       if (!active || !res.ok) return;
       setUnreadNotesCount(res.notes.filter((n) => !n.isRead).length);
     });
+    sbFetchProjectStages().then((res) => {
+      if (!active || !res.ok) return;
+      setProjectStages(res.stages);
+    });
+    sbFetchProjectAssignments().then((res) => {
+      if (!active || !res.ok) return;
+      setProjectAssignments(res.assignments);
+    });
+    sbGetHandbookStatus().then((res) => {
+      if (!active || !res.ok) return;
+      setHandbookStatus(res.status);
+    });
     return () => {
       active = false;
     };
   }, [activeTab]);
+
+  const handleUploadHandbook = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || handbookBusy) return;
+    setHandbookBusy(true);
+    try {
+      const res = await sbUploadHandbook(file);
+      if (!res.ok) {
+        showToast(res.error);
+        return;
+      }
+      const statusRes = await sbGetHandbookStatus();
+      if (statusRes.ok) setHandbookStatus(statusRes.status);
+      showToast('Sales Handbook PDF uploaded to private storage.');
+    } finally {
+      setHandbookBusy(false);
+    }
+  };
+
+  const handlePreviewHandbook = async () => {
+    if (handbookBusy) return;
+    setHandbookBusy(true);
+    try {
+      const res = await sbGetHandbookDownloadUrl(300, false);
+      if (!res.ok) {
+        showToast(res.error);
+        return;
+      }
+      window.open(res.url, '_blank', 'noopener,noreferrer');
+    } finally {
+      setHandbookBusy(false);
+    }
+  };
 
   const showToast = (msg: string) => {
     setToast(msg);
@@ -169,13 +249,73 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     [store.managers]
   );
 
+  const activeDevelopers = useMemo(
+    () => store.developers.filter((d) => !d.deletedAt),
+    [store.developers]
+  );
+
   const archivedEmployees = useMemo(
     () =>
-      [...store.employees, ...store.managers]
+      [...store.employees, ...store.managers, ...store.developers]
         .filter((e) => Boolean(e.deletedAt))
         .sort((a, b) => (a.purgeAt || '').localeCompare(b.purgeAt || '')),
-    [store.employees, store.managers]
+    [store.employees, store.managers, store.developers]
   );
+
+  const filteredDevelopers = useMemo(() => {
+    const q = developerSearch.trim().toLowerCase();
+    if (!q) return activeDevelopers;
+    return activeDevelopers.filter(
+      (d) =>
+        d.fullName.toLowerCase().includes(q) ||
+        d.email.toLowerCase().includes(q) ||
+        d.phone.toLowerCase().includes(q)
+    );
+  }, [activeDevelopers, developerSearch]);
+
+  const approvedProjects = useMemo(() => {
+    const base = store.leads
+      .filter((l) => l.status === 'approved')
+      .sort((a, b) => (b.reviewedAt || b.updatedAt).localeCompare(a.reviewedAt || a.updatedAt));
+    const q = projectSearch.trim().toLowerCase();
+    if (!q) return base;
+    return base.filter((l) => {
+      const emp = store.employees.find((e) => e.id === l.employeeId);
+      return (
+        l.clientName.toLowerCase().includes(q) ||
+        l.companyName.toLowerCase().includes(q) ||
+        l.requirements.toLowerCase().includes(q) ||
+        (emp?.fullName || '').toLowerCase().includes(q) ||
+        (emp?.email || '').toLowerCase().includes(q)
+      );
+    });
+  }, [store.leads, store.employees, projectSearch]);
+
+  const stagesByLead = useMemo(() => {
+    const map = new Map<string, ProjectStageRecord[]>();
+    for (const s of projectStages) {
+      const arr = map.get(s.leadId) || [];
+      arr.push(s);
+      map.set(s.leadId, arr);
+    }
+    return map;
+  }, [projectStages]);
+
+  const assignmentsByLead = useMemo(() => {
+    const map = new Map<string, ProjectAssignmentRecord[]>();
+    for (const a of projectAssignments) {
+      const arr = map.get(a.leadId) || [];
+      arr.push(a);
+      map.set(a.leadId, arr);
+    }
+    return map;
+  }, [projectAssignments]);
+
+  const developerMap = useMemo(() => {
+    const map = new Map<string, EmployeeRecord>();
+    for (const dev of store.developers) map.set(dev.id, dev);
+    return map;
+  }, [store.developers]);
 
   const filteredManagers = useMemo(() => {
     const q = managerSearch.trim().toLowerCase();
@@ -451,6 +591,55 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     setActiveTab('pending');
   };
 
+  const handleStagesChange = (leadId: string, nextLeadStages: ProjectStageRecord[]) => {
+    setProjectStages((prev) => [
+      ...prev.filter((s) => s.leadId !== leadId),
+      ...nextLeadStages,
+    ]);
+  };
+
+  const handleAssignDeveloper = async (leadId: string, developerId: string) => {
+    if (actionBusy) return;
+    setActionBusy(true);
+    try {
+      const res = await sbAssignDeveloperToProject(leadId, developerId);
+      if (!res.ok) {
+        showToast(res.error);
+        return;
+      }
+      setProjectAssignments((prev) => [res.assignment, ...prev]);
+      setAssignPickerProjectId(null);
+      const dev = developerMap.get(developerId);
+      showToast(`Assigned ${dev?.fullName || dev?.email || 'developer'} to project.`);
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
+  const handleUnassignDeveloper = async (leadId: string, developerId: string) => {
+    if (actionBusy) return;
+    setActionBusy(true);
+    try {
+      const res = await sbUnassignDeveloperFromProject(leadId, developerId);
+      if (!res.ok) {
+        showToast(res.error);
+        return;
+      }
+      setProjectAssignments((prev) =>
+        prev.filter((a) => !(a.leadId === leadId && a.developerId === developerId))
+      );
+      showToast('Developer unassigned from project.');
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
+  const openProjectTimeline = (leadId: string) => {
+    setSelectedEmployeeId(null);
+    setFocusedProjectId(leadId);
+    setActiveTab('projects');
+  };
+
   const openMeetingSlots = (subView: 'schedule' | 'notes' = 'schedule') => {
     setSelectedEmployeeId(null);
     setInterviewSubView(subView);
@@ -596,15 +785,34 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               </>
             )}
 
-            {lead.status === 'approved' && !emp?.deletedAt && (
-              <button
-                type="button"
-                onClick={() => openEditPayoutModal(lead)}
-                className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs sm:text-sm font-semibold text-uploom-900 bg-white hover:bg-uploom-50 border border-uploom-200 rounded-xl transition-colors"
-              >
-                <Wallet className="w-4 h-4 text-uploom-600" />
-                <span>{lead.payoutAmount !== null ? 'Manage Payout' : 'Set Payout Amount'}</span>
-              </button>
+            {lead.status === 'approved' && (
+              <div className="flex flex-wrap items-center gap-2 lg:flex-col lg:items-end">
+                <button
+                  type="button"
+                  onClick={() => openProjectTimeline(lead.id)}
+                  className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs sm:text-sm font-semibold text-slate-950 bg-uploom-500 hover:bg-uploom-400 rounded-xl shadow-sm transition-colors"
+                >
+                  <ListChecks className="w-4 h-4" />
+                  <span>
+                    Timeline
+                    {(() => {
+                      const s = stagesByLead.get(lead.id) || [];
+                      if (s.length === 0) return '';
+                      return ` (${s.filter((x) => x.isDone).length}/${s.length})`;
+                    })()}
+                  </span>
+                </button>
+                {!emp?.deletedAt && (
+                  <button
+                    type="button"
+                    onClick={() => openEditPayoutModal(lead)}
+                    className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs sm:text-sm font-semibold text-uploom-900 bg-white hover:bg-uploom-50 border border-uploom-200 rounded-xl transition-colors"
+                  >
+                    <Wallet className="w-4 h-4 text-uploom-600" />
+                    <span>{lead.payoutAmount !== null ? 'Manage Payout' : 'Set Payout Amount'}</span>
+                  </button>
+                )}
+              </div>
             )}
 
             {lead.status === 'rejected' && !emp?.deletedAt && (
@@ -629,230 +837,195 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     );
   };
 
+  const navGroups: PortalNavGroup[] = [
+    {
+      label: 'Workspace',
+      items: [
+        {
+          id: 'overview',
+          label: 'Overview',
+          icon: <LayoutDashboard className="w-4 h-4" />,
+        },
+        {
+          id: 'pending',
+          label: 'Pending Approvals',
+          icon: <Clock className="w-4 h-4" />,
+          badge:
+            pendingLeads.length > 0
+              ? { value: pendingLeads.length, tone: 'amber' }
+              : undefined,
+        },
+        {
+          id: 'projects',
+          label: 'Approved Projects',
+          icon: <FolderKanban className="w-4 h-4" />,
+          badge:
+            approvedProjects.length > 0
+              ? { value: approvedProjects.length, tone: 'teal' }
+              : undefined,
+        },
+        {
+          id: 'leads',
+          label: 'All Leads & Payouts',
+          icon: <Wallet className="w-4 h-4" />,
+        },
+      ],
+    },
+    {
+      label: 'Team',
+      items: [
+        {
+          id: 'employees',
+          label: 'Sales Team',
+          icon: <Users className="w-4 h-4" />,
+          badge: { value: activeEmployees.length, tone: 'neutral' },
+        },
+        {
+          id: 'managers',
+          label: 'Managers',
+          icon: <ShieldCheck className="w-4 h-4" />,
+          badge: { value: activeManagers.length, tone: 'neutral' },
+        },
+        {
+          id: 'developers',
+          label: 'Developers',
+          icon: <Code2 className="w-4 h-4" />,
+          badge: { value: activeDevelopers.length, tone: 'neutral' },
+        },
+      ],
+    },
+    {
+      label: 'Operations',
+      items: [
+        {
+          id: 'interviews',
+          label: 'Meeting Slots',
+          icon: <CalendarClock className="w-4 h-4" />,
+          badge:
+            upcomingBookedCount > 0
+              ? { value: upcomingBookedCount, tone: 'teal' }
+              : undefined,
+          secondaryBadge:
+            unreadNotesCount > 0
+              ? { value: unreadNotesCount, tone: 'indigo' }
+              : undefined,
+        },
+        {
+          id: 'archived',
+          label: 'Archived',
+          icon: <Archive className="w-4 h-4" />,
+          badge:
+            archivedEmployees.length > 0
+              ? { value: archivedEmployees.length, tone: 'neutral' }
+              : undefined,
+        },
+      ],
+    },
+  ];
+
+  const pageMeta: Record<AdminTab, { title: string; subtitle: string }> = {
+    overview: {
+      title: 'Overview',
+      subtitle: 'Quick summary of pending approvals, meetings, projects, and team totals.',
+    },
+    employees: {
+      title: 'Sales Team',
+      subtitle: 'Click any sales member to view their leads, approvals, rejections, and payouts.',
+    },
+    managers: {
+      title: 'Managers',
+      subtitle: 'Managers can open/close meeting slots and send updates or transcripts.',
+    },
+    developers: {
+      title: 'Developers',
+      subtitle: 'Developers manage timelines and mark stages done on assigned approved projects.',
+    },
+    projects: {
+      title: 'Approved Projects',
+      subtitle: 'Set up timeline stages, assign developers, and track progress across approved deals.',
+    },
+    pending: {
+      title: 'Pending Approvals',
+      subtitle: 'Review newly submitted leads and set payouts when approving.',
+    },
+    leads: {
+      title: 'All Leads & Payouts',
+      subtitle: 'Track statuses, client payment receipts, and employee payouts.',
+    },
+    interviews: {
+      title: 'Meeting Slots',
+      subtitle: 'Manage /timeslot availability, candidate bookings, and manager notes.',
+    },
+    archived: {
+      title: `Archived (${RETENTION_DAYS}-Day Retention)`,
+      subtitle: `Restore or permanently remove deactivated accounts within ${RETENTION_DAYS} days.`,
+    },
+  };
+
+  const activeHeaderTitle = selectedEmployee
+    ? selectedEmployee.fullName || selectedEmployee.email
+    : pageMeta[activeTab].title;
+
+  const activeHeaderSubtitle = selectedEmployee
+    ? `${selectedEmployee.department} member details, submitted leads, and payout summary.`
+    : pageMeta[activeTab].subtitle;
+
+  const addActionDefaultDept: EmployeeDepartment =
+    activeTab === 'managers'
+      ? 'Management'
+      : activeTab === 'developers'
+      ? 'Development'
+      : 'Sales';
+
+  const addActionLabel =
+    activeTab === 'managers'
+      ? 'Add Manager'
+      : activeTab === 'developers'
+      ? 'Add Developer'
+      : 'Add Account';
+
   return (
-    <div className="min-h-screen bg-[#FAFBFC] text-[#0B0F17] flex flex-col">
-      {/* Portal Top Header */}
-      <header className="sticky top-0 z-30 bg-white/90 backdrop-blur-md border-b border-gray-200/80">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4">
-          <div className="flex items-center gap-3 min-w-0">
-            <button
-              type="button"
-              onClick={() => {
-                setSelectedEmployeeId(null);
-                setActiveTab('employees');
-              }}
-              className="focus:outline-none shrink-0"
-              aria-label="Admin Dashboard Home"
-            >
-              <UpLoomLogo size="sm" />
-            </button>
-            <span className="hidden sm:inline-block h-5 w-px bg-gray-200" />
-            <span className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-slate-950 text-white font-mono text-[10px] font-semibold uppercase tracking-wider shrink-0">
-              Admin Console
-            </span>
-          </div>
-
-          <div className="flex items-center gap-2 sm:gap-3 shrink-0">
-            <button
-              type="button"
-              onClick={() => openMeetingSlots(unreadNotesCount > 0 ? 'notes' : 'schedule')}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs sm:text-sm font-semibold rounded-lg transition-colors ${
-                activeTab === 'interviews' && !selectedEmployeeId
-                  ? 'bg-slate-950 text-white'
-                  : 'text-uploom-900 bg-uploom-50 border border-uploom-200 hover:bg-uploom-100'
-              }`}
-            >
-              <CalendarClock className="w-4 h-4 shrink-0" />
-              <span className="hidden sm:inline">Meeting Slots</span>
-              <span className="sm:hidden">Slots</span>
-              {upcomingBookedCount > 0 && (
-                <span
-                  className={`px-1.5 py-0.2 rounded-full text-[10px] font-mono font-bold ${
-                    activeTab === 'interviews' && !selectedEmployeeId
-                      ? 'bg-uploom-400 text-slate-950'
-                      : 'bg-slate-950 text-white'
-                  }`}
-                >
-                  {upcomingBookedCount}
-                </span>
-              )}
-              {unreadNotesCount > 0 && (
-                <span
-                  className="px-1.5 py-0.2 rounded-full text-[10px] font-mono font-bold bg-indigo-600 text-white"
-                  title={`${unreadNotesCount} unread message(s) from managers`}
-                >
-                  {unreadNotesCount}
-                </span>
-              )}
-            </button>
-            <button
-              type="button"
-              onClick={onBackToSite}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs sm:text-sm font-medium text-gray-600 hover:text-gray-950 hover:bg-gray-100 rounded-lg transition-colors"
-            >
-              <ArrowLeft className="w-4 h-4" />
-              <span className="hidden sm:inline">Website</span>
-            </button>
-            <button
-              type="button"
-              onClick={onLogout}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs sm:text-sm font-medium text-gray-700 bg-white border border-gray-200 hover:bg-gray-50 rounded-lg transition-colors"
-            >
-              <LogOut className="w-4 h-4" />
-              <span>Sign Out</span>
-            </button>
-          </div>
+    <PortalShell
+      roleLabel="Admin Console"
+      roleBadgeClassName="bg-slate-950 text-white"
+      avatarClassName="bg-slate-950 border-slate-800 text-uploom-400"
+      userName={store.admin.fullName || 'Admin'}
+      userEmail={store.admin.email}
+      navGroups={navGroups}
+      activeId={activeTab}
+      onSelect={(id) => {
+        const next = id as AdminTab;
+        setSelectedEmployeeId(null);
+        if (next === 'projects') setFocusedProjectId(null);
+        if (next === 'leads') {
+          setLeadFilter('all');
+          setLeadSearch('');
+        }
+        setActiveTab(next);
+      }}
+      pageTitle={activeHeaderTitle}
+      pageSubtitle={activeHeaderSubtitle}
+      onBackToSite={onBackToSite}
+      onLogout={onLogout}
+      headerAction={
+        <button
+          type="button"
+          onClick={() => openAddEmployeeModal(addActionDefaultDept)}
+          className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 sm:px-4 sm:py-2 text-xs sm:text-sm font-semibold text-slate-950 bg-uploom-500 hover:bg-uploom-400 rounded-full shadow-[0_4px_14px_-2px_rgba(0,209,178,0.4)] transition-all shrink-0"
+        >
+          <UserPlus className="w-4 h-4" />
+          <span className="hidden sm:inline">{addActionLabel}</span>
+          <span className="sm:hidden">Add</span>
+        </button>
+      }
+    >
+      {/* Toast notification */}
+      {toast && (
+        <div className="fixed bottom-5 right-5 z-50 bg-slate-950 text-white text-sm font-medium px-4 py-3 rounded-xl shadow-xl border border-slate-800 flex items-center gap-2">
+          <CheckCircle2 className="w-4 h-4 text-uploom-400 shrink-0" />
+          <span>{toast}</span>
         </div>
-      </header>
-
-      {/* Main Content */}
-      <main className="flex-grow max-w-7xl mx-auto w-full px-4 sm:px-6 lg:px-8 py-6 sm:py-8 space-y-6">
-        {/* Toast notification */}
-        {toast && (
-          <div className="fixed bottom-5 right-5 z-50 bg-slate-950 text-white text-sm font-medium px-4 py-3 rounded-xl shadow-xl border border-slate-800 flex items-center gap-2 animate-in fade-in slide-in-from-bottom-2 duration-200">
-            <CheckCircle2 className="w-4 h-4 text-uploom-400 shrink-0" />
-            <span>{toast}</span>
-          </div>
-        )}
-
-        {/* Top Quick-Access Action Banners (Always Visible Above the Fold) */}
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-          <button
-            type="button"
-            onClick={openPendingQueue}
-            className={`w-full text-left rounded-2xl p-5 border transition-all duration-200 flex flex-col sm:flex-row sm:items-center justify-between gap-4 group cursor-pointer ${
-              pendingLeads.length > 0
-                ? 'bg-gradient-to-r from-amber-50 via-white to-amber-50/40 border-amber-300/90 hover:border-amber-400 shadow-card hover:shadow-card-hover'
-                : 'bg-white border-gray-200/90 hover:border-uploom-300 shadow-subtle'
-            }`}
-          >
-            <div className="flex items-start sm:items-center gap-3.5 min-w-0">
-              <div
-                className={`w-11 h-11 rounded-2xl flex items-center justify-center shrink-0 ${
-                  pendingLeads.length > 0
-                    ? 'bg-amber-100 text-amber-700'
-                    : 'bg-gray-100 text-gray-600'
-                }`}
-              >
-                <Clock className="w-5 h-5" />
-              </div>
-              <div className="min-w-0">
-                <div className="flex items-center gap-2">
-                  <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-gray-500">
-                    Pending Approval Queue
-                  </span>
-                  {pendingLeads.length > 0 && (
-                    <span className="inline-flex h-2 w-2 rounded-full bg-amber-500 animate-pulse" />
-                  )}
-                </div>
-                <div className="flex flex-wrap items-baseline gap-2 mt-0.5">
-                  <span className="text-2xl font-bold tracking-tight text-gray-950 font-mono">
-                    {pendingLeads.length}
-                  </span>
-                  <span className="text-sm font-medium text-gray-700">
-                    {pendingLeads.length === 1
-                      ? 'lead waiting for review'
-                      : 'leads waiting for review'}
-                  </span>
-                </div>
-              </div>
-            </div>
-
-            <div className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-slate-950 text-white text-xs font-semibold group-hover:bg-uploom-600 transition-colors self-start sm:self-center shrink-0">
-              <span>{pendingLeads.length > 0 ? 'Review Leads' : 'Open Queue'}</span>
-              <ArrowRight className="w-3.5 h-3.5 transition-transform group-hover:translate-x-0.5" />
-            </div>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => openMeetingSlots('schedule')}
-            className={`w-full text-left rounded-2xl p-5 border transition-all duration-200 flex flex-col sm:flex-row sm:items-center justify-between gap-4 group cursor-pointer ${
-              activeTab === 'interviews' && !selectedEmployeeId
-                ? 'bg-gradient-to-r from-uploom-50 via-white to-uploom-50/40 border-uploom-400 shadow-card'
-                : 'bg-gradient-to-r from-uploom-50/60 via-white to-white border-uploom-200/90 hover:border-uploom-400 shadow-subtle hover:shadow-card'
-            }`}
-          >
-            <div className="flex items-start sm:items-center gap-3.5 min-w-0">
-              <div className="w-11 h-11 rounded-2xl bg-uploom-100 text-uploom-700 flex items-center justify-center shrink-0">
-                <CalendarClock className="w-5 h-5" />
-              </div>
-              <div className="min-w-0">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-uploom-800">
-                    Meeting Slots · /timeslot
-                  </span>
-                  {upcomingBookedCount > 0 && (
-                    <span className="inline-flex h-2 w-2 rounded-full bg-uploom-500 animate-pulse" />
-                  )}
-                  {unreadNotesCount > 0 && (
-                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-indigo-600 text-white font-mono text-[10px] font-bold">
-                      <MessageSquare className="w-2.5 h-2.5" />
-                      <span>{unreadNotesCount} manager note{unreadNotesCount === 1 ? '' : 's'}</span>
-                    </span>
-                  )}
-                </div>
-                <div className="flex flex-wrap items-baseline gap-2 mt-0.5">
-                  <span className="text-2xl font-bold tracking-tight text-gray-950 font-mono">
-                    {upcomingBookedCount}
-                  </span>
-                  <span className="text-sm font-medium text-gray-700">
-                    booked · <span className="font-mono font-semibold text-uploom-800">{upcomingOpenCount}</span> open
-                  </span>
-                </div>
-              </div>
-            </div>
-
-            <div className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-uploom-500 text-slate-950 text-xs font-semibold group-hover:bg-uploom-400 transition-colors self-start sm:self-center shrink-0">
-              <span>Manage Slots</span>
-              <ArrowRight className="w-3.5 h-3.5 transition-transform group-hover:translate-x-0.5" />
-            </div>
-          </button>
-        </div>
-
-        {/* Overview Metrics Row */}
-        <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-3 sm:gap-4">
-          <div className="bg-white border border-gray-200/90 rounded-2xl p-4 shadow-subtle">
-            <p className="font-mono text-[10px] uppercase tracking-wider text-gray-500 font-semibold">
-              Active Employees
-            </p>
-            <p className="text-2xl font-bold text-gray-950 font-mono mt-1.5">
-              {activeEmployees.length}
-            </p>
-          </div>
-          <div className="bg-white border border-gray-200/90 rounded-2xl p-4 shadow-subtle">
-            <p className="font-mono text-[10px] uppercase tracking-wider text-gray-500 font-semibold">
-              Total Leads
-            </p>
-            <p className="text-2xl font-bold text-gray-950 font-mono mt-1.5">
-              {overallStats.totalLeads}
-            </p>
-          </div>
-          <div className="bg-white border border-gray-200/90 rounded-2xl p-4 shadow-subtle">
-            <p className="font-mono text-[10px] uppercase tracking-wider text-uploom-700 font-semibold">
-              Approved Leads
-            </p>
-            <p className="text-2xl font-bold text-uploom-700 font-mono mt-1.5">
-              {overallStats.approvedLeads}
-            </p>
-          </div>
-          <div className="bg-white border border-gray-200/90 rounded-2xl p-4 shadow-subtle">
-            <p className="font-mono text-[10px] uppercase tracking-wider text-rose-600 font-semibold">
-              Rejected Leads
-            </p>
-            <p className="text-2xl font-bold text-rose-600 font-mono mt-1.5">
-              {overallStats.rejectedLeads}
-            </p>
-          </div>
-          <div className="col-span-2 md:col-span-1 bg-white border border-gray-200/90 rounded-2xl p-4 shadow-subtle">
-            <p className="font-mono text-[10px] uppercase tracking-wider text-gray-500 font-semibold">
-              Total Payable
-            </p>
-            <p className="text-2xl font-bold text-gray-950 font-mono mt-1.5">
-              {formatINR(overallStats.totalPayable)}
-            </p>
-          </div>
-        </div>
+      )}
 
         {/* Selected Employee Detail View */}
         {selectedEmployee ? (
@@ -1053,132 +1226,295 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           </section>
         ) : (
           <>
-            {/* Navigation Tabs */}
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-gray-200 pb-3">
-              <div className="flex flex-wrap items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => setActiveTab('employees')}
-                  className={`inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold rounded-full transition-colors ${
-                    activeTab === 'employees'
-                      ? 'bg-slate-950 text-white'
-                      : 'text-gray-600 hover:text-gray-950 hover:bg-gray-100'
-                  }`}
-                >
-                  <Users className="w-4 h-4" />
-                  <span>Employees ({activeEmployees.length})</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setActiveTab('managers')}
-                  className={`inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold rounded-full transition-colors ${
-                    activeTab === 'managers'
-                      ? 'bg-slate-950 text-white'
-                      : 'text-gray-600 hover:text-gray-950 hover:bg-gray-100'
-                  }`}
-                >
-                  <ShieldCheck className="w-4 h-4" />
-                  <span>Managers ({activeManagers.length})</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setActiveTab('pending')}
-                  className={`inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold rounded-full transition-colors ${
-                    activeTab === 'pending'
-                      ? 'bg-slate-950 text-white'
-                      : 'text-gray-600 hover:text-gray-950 hover:bg-gray-100'
-                  }`}
-                >
-                  <Clock className="w-4 h-4" />
-                  <span>Pending Approvals</span>
-                  {pendingLeads.length > 0 && (
-                    <span
-                      className={`px-2 py-0.5 rounded-full text-[11px] font-mono font-bold ${
-                        activeTab === 'pending'
-                          ? 'bg-amber-400 text-slate-950'
-                          : 'bg-amber-100 text-amber-800'
-                      }`}
-                    >
-                      {pendingLeads.length}
-                    </span>
-                  )}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setActiveTab('leads');
-                    setLeadFilter('all');
-                    setLeadSearch('');
-                  }}
-                  className={`inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold rounded-full transition-colors ${
-                    activeTab === 'leads'
-                      ? 'bg-slate-950 text-white'
-                      : 'text-gray-600 hover:text-gray-950 hover:bg-gray-100'
-                  }`}
-                >
-                  <Wallet className="w-4 h-4" />
-                  <span>All Leads & Payouts</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setActiveTab('interviews')}
-                  className={`inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold rounded-full transition-colors ${
-                    activeTab === 'interviews'
-                      ? 'bg-slate-950 text-white'
-                      : 'text-gray-600 hover:text-gray-950 hover:bg-gray-100'
-                  }`}
-                >
-                  <CalendarClock className="w-4 h-4" />
-                  <span>Meeting Slots</span>
-                  {upcomingBookedCount > 0 && (
-                    <span
-                      className={`px-2 py-0.5 rounded-full text-[11px] font-mono font-bold ${
-                        activeTab === 'interviews'
-                          ? 'bg-uploom-400 text-slate-950'
-                          : 'bg-uploom-100 text-uploom-800'
-                      }`}
-                    >
-                      {upcomingBookedCount}
-                    </span>
-                  )}
-                  {unreadNotesCount > 0 && (
-                    <span
-                      className="px-2 py-0.5 rounded-full text-[11px] font-mono font-bold bg-indigo-600 text-white"
-                      title={`${unreadNotesCount} unread message(s) from managers`}
-                    >
-                      {unreadNotesCount}
-                    </span>
-                  )}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setActiveTab('archived')}
-                  className={`inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold rounded-full transition-colors ${
-                    activeTab === 'archived'
-                      ? 'bg-slate-950 text-white'
-                      : 'text-gray-600 hover:text-gray-950 hover:bg-gray-100'
-                  }`}
-                >
-                  <Archive className="w-4 h-4" />
-                  <span>Archived ({archivedEmployees.length})</span>
-                </button>
-              </div>
+            {/* Tab 0: Overview */}
+            {activeTab === 'overview' && (
+              <section className="space-y-6">
+                {/* Action Banners */}
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <button
+                    type="button"
+                    onClick={openPendingQueue}
+                    className={`w-full text-left rounded-2xl p-5 border transition-all duration-200 flex items-center justify-between gap-4 group cursor-pointer ${
+                      pendingLeads.length > 0
+                        ? 'bg-gradient-to-r from-amber-50 via-white to-amber-50/40 border-amber-300/90 hover:border-amber-400 shadow-card'
+                        : 'bg-white border-gray-200/90 hover:border-uploom-300 shadow-subtle'
+                    }`}
+                  >
+                    <div className="flex items-start gap-3.5 min-w-0">
+                      <div
+                        className={`w-11 h-11 rounded-2xl flex items-center justify-center shrink-0 ${
+                          pendingLeads.length > 0
+                            ? 'bg-amber-100 text-amber-700'
+                            : 'bg-gray-100 text-gray-600'
+                        }`}
+                      >
+                        <Clock className="w-5 h-5" />
+                      </div>
+                      <div className="min-w-0">
+                        <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-gray-500">
+                          Pending Approvals
+                        </span>
+                        <div className="flex flex-wrap items-baseline gap-2 mt-0.5">
+                          <span className="text-2xl font-bold font-mono text-gray-950">
+                            {pendingLeads.length}
+                          </span>
+                          <span className="text-sm font-medium text-gray-700">
+                            {pendingLeads.length === 1 ? 'lead waiting' : 'leads waiting'}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                    <ArrowRight className="w-5 h-5 text-gray-400 group-hover:text-amber-700 shrink-0 transition-transform group-hover:translate-x-0.5" />
+                  </button>
 
-              <button
-                type="button"
-                onClick={() =>
-                  openAddEmployeeModal(activeTab === 'managers' ? 'Management' : 'Sales')
-                }
-                className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold text-slate-950 bg-uploom-500 hover:bg-uploom-400 rounded-full shadow-[0_4px_14px_-2px_rgba(0,209,178,0.4)] transition-all shrink-0 self-start sm:self-auto"
-              >
-                <UserPlus className="w-4 h-4" />
-                <span>{activeTab === 'managers' ? 'Add Manager' : 'Add Account'}</span>
-              </button>
-            </div>
+                  <button
+                    type="button"
+                    onClick={() => openMeetingSlots(unreadNotesCount > 0 ? 'notes' : 'schedule')}
+                    className="w-full text-left rounded-2xl p-5 border bg-gradient-to-r from-uploom-50/60 via-white to-white border-uploom-200/90 hover:border-uploom-400 shadow-subtle hover:shadow-card transition-all duration-200 flex items-center justify-between gap-4 group cursor-pointer"
+                  >
+                    <div className="flex items-start gap-3.5 min-w-0">
+                      <div className="w-11 h-11 rounded-2xl bg-uploom-100 text-uploom-700 flex items-center justify-center shrink-0">
+                        <CalendarClock className="w-5 h-5" />
+                      </div>
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-uploom-800">
+                            Meeting Slots
+                          </span>
+                          {unreadNotesCount > 0 && (
+                            <span className="px-2 py-0.5 rounded-full bg-indigo-600 text-white font-mono text-[10px] font-bold">
+                              {unreadNotesCount} note{unreadNotesCount === 1 ? '' : 's'}
+                            </span>
+                          )}
+                        </div>
+                        <div className="flex flex-wrap items-baseline gap-2 mt-0.5">
+                          <span className="text-2xl font-bold font-mono text-gray-950">
+                            {upcomingBookedCount}
+                          </span>
+                          <span className="text-sm font-medium text-gray-700">
+                            booked · {upcomingOpenCount} open
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                    <ArrowRight className="w-5 h-5 text-uploom-600 shrink-0 transition-transform group-hover:translate-x-0.5" />
+                  </button>
+                </div>
+
+                {/* KPI Grid */}
+                <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('employees')}
+                    className="text-left bg-white border border-gray-200/90 hover:border-uploom-300 rounded-2xl p-4 sm:p-5 shadow-subtle transition-colors"
+                  >
+                    <p className="font-mono text-[10px] uppercase tracking-wider text-gray-500 font-semibold">
+                      Team Accounts
+                    </p>
+                    <p className="text-2xl sm:text-3xl font-bold font-mono text-gray-950 mt-1.5">
+                      {activeEmployees.length + activeManagers.length + activeDevelopers.length}
+                    </p>
+                    <p className="text-[11px] text-gray-500 mt-1">
+                      {activeEmployees.length} Sales · {activeManagers.length} Mgr · {activeDevelopers.length} Dev
+                    </p>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveTab('leads');
+                      setLeadFilter('all');
+                    }}
+                    className="text-left bg-white border border-gray-200/90 hover:border-uploom-300 rounded-2xl p-4 sm:p-5 shadow-subtle transition-colors"
+                  >
+                    <p className="font-mono text-[10px] uppercase tracking-wider text-gray-500 font-semibold">
+                      Total Leads
+                    </p>
+                    <p className="text-2xl sm:text-3xl font-bold font-mono text-gray-950 mt-1.5">
+                      {overallStats.totalLeads}
+                    </p>
+                    <p className="text-[11px] text-rose-600 mt-1">
+                      {overallStats.rejectedLeads} rejected
+                    </p>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('projects')}
+                    className="text-left bg-white border border-uploom-200 hover:border-uploom-400 rounded-2xl p-4 sm:p-5 shadow-subtle transition-colors"
+                  >
+                    <p className="font-mono text-[10px] uppercase tracking-wider text-uploom-700 font-semibold">
+                      Approved Projects
+                    </p>
+                    <p className="text-2xl sm:text-3xl font-bold font-mono text-uploom-700 mt-1.5">
+                      {approvedProjects.length}
+                    </p>
+                    <p className="text-[11px] text-gray-500 mt-1">
+                      {projectStages.filter((s) => s.isDone).length}/{projectStages.length} stages done
+                    </p>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveTab('leads');
+                      setLeadFilter('approved');
+                    }}
+                    className="text-left bg-slate-950 text-white rounded-2xl p-4 sm:p-5 shadow-card hover:bg-slate-900 transition-colors"
+                  >
+                    <p className="font-mono text-[10px] uppercase tracking-wider text-uploom-300 font-semibold">
+                      Total Payable
+                    </p>
+                    <p className="text-2xl sm:text-3xl font-bold font-mono mt-1.5">
+                      {formatINR(overallStats.totalPayable)}
+                    </p>
+                    <p className="text-[11px] font-mono text-gray-400 mt-1">
+                      Paid: {formatINR(overallStats.paidAmount)}
+                    </p>
+                  </button>
+                </div>
+
+                {/* Recent Approved Projects Snapshot */}
+                <div className="bg-white border border-gray-200/90 rounded-2xl shadow-subtle overflow-hidden">
+                  <div className="px-5 py-4 border-b border-gray-100 flex items-center justify-between gap-2">
+                    <h2 className="text-sm font-bold text-gray-950">Approved Projects Progress</h2>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setFocusedProjectId(null);
+                        setActiveTab('projects');
+                      }}
+                      className="text-xs font-semibold text-uploom-700 hover:underline"
+                    >
+                      View All
+                    </button>
+                  </div>
+                  {approvedProjects.length === 0 ? (
+                    <div className="p-8 text-center text-sm text-gray-500">
+                      No approved projects yet. Approve a lead to set up its timeline and assign a developer.
+                    </div>
+                  ) : (
+                    <div className="divide-y divide-gray-100">
+                      {approvedProjects.slice(0, 5).map((project) => {
+                        const list = stagesByLead.get(project.id) || [];
+                        const done = list.filter((s) => s.isDone).length;
+                        const pct = list.length > 0 ? Math.round((done / list.length) * 100) : 0;
+                        const title =
+                          project.clientName || project.companyName || 'Untitled Project';
+                        return (
+                          <button
+                            key={project.id}
+                            type="button"
+                            onClick={() => openProjectTimeline(project.id)}
+                            className="w-full text-left px-5 py-3.5 hover:bg-[#FAFBFC] transition-colors flex flex-col sm:flex-row sm:items-center justify-between gap-3 group"
+                          >
+                            <div className="min-w-0 flex-1 space-y-1.5">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="text-sm font-bold text-gray-950 truncate">
+                                  {title}
+                                </span>
+                                {project.companyName && project.clientName && (
+                                  <span className="text-xs text-gray-500">
+                                    {project.companyName}
+                                  </span>
+                                )}
+                              </div>
+                              <div className="flex items-center gap-3 max-w-sm">
+                                <div className="flex-1 h-1.5 bg-gray-100 rounded-full overflow-hidden">
+                                  <div
+                                    className="h-full bg-uploom-500 rounded-full transition-all"
+                                    style={{ width: `${pct}%` }}
+                                  />
+                                </div>
+                                <span className="font-mono text-[11px] text-gray-500 shrink-0">
+                                  {list.length > 0 ? `${done}/${list.length} done` : 'No stages'}
+                                </span>
+                              </div>
+                            </div>
+                            <ArrowRight className="w-4 h-4 text-gray-300 group-hover:text-uploom-600 shrink-0 self-end sm:self-center" />
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              </section>
+            )}
 
             {/* Tab 1: Employees List */}
             {activeTab === 'employees' && (
               <section className="space-y-4">
+                {/* Private Sales Handbook Manager */}
+                <div className="bg-gradient-to-r from-uploom-50/70 via-white to-white border border-uploom-200/90 rounded-2xl p-4 sm:p-5 shadow-subtle flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                  <div className="flex items-start gap-3.5 min-w-0">
+                    <div className="w-10 h-10 rounded-xl bg-uploom-100 text-uploom-800 flex items-center justify-center shrink-0">
+                      <BookOpen className="w-5 h-5" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h3 className="text-sm font-bold text-gray-950">{HANDBOOK_META.title}</h3>
+                        <span
+                          className={`font-mono text-[10px] font-semibold uppercase tracking-wider px-2 py-0.5 rounded-full border ${
+                            handbookStatus?.exists
+                              ? 'bg-uploom-100 border-uploom-200 text-uploom-900'
+                              : 'bg-amber-50 border-amber-200 text-amber-800'
+                          }`}
+                        >
+                          {handbookStatus?.exists ? 'Live (Private)' : 'Not uploaded yet'}
+                        </span>
+                      </div>
+                      <p className="text-xs text-gray-600 mt-0.5">
+                        {handbookStatus?.exists
+                          ? `Available to signed-in Sales employees in FAQ${
+                              handbookStatus.sizeBytes
+                                ? ` · ${(handbookStatus.sizeBytes / (1024 * 1024)).toFixed(1)} MB`
+                                : ''
+                            }${
+                              handbookStatus.updatedAt
+                                ? ` · Updated ${formatDate(handbookStatus.updatedAt)}`
+                                : ''
+                            }`
+                          : 'Upload docs/UpLoom_Internal_Sales_Handbook.pdf (32 pages) so Sales can view & download it privately.'}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    <input
+                      ref={handbookInputRef}
+                      type="file"
+                      accept="application/pdf,.pdf"
+                      className="hidden"
+                      onChange={handleUploadHandbook}
+                    />
+                    {handbookStatus?.exists && (
+                      <button
+                        type="button"
+                        disabled={handbookBusy}
+                        onClick={() => void handlePreviewHandbook()}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-uploom-900 bg-white hover:bg-uploom-50 border border-uploom-200 disabled:opacity-60 rounded-lg transition-colors"
+                      >
+                        <ExternalLink className="w-3.5 h-3.5 text-uploom-600" />
+                        <span>Preview</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      disabled={handbookBusy}
+                      onClick={() => handbookInputRef.current?.click()}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-slate-950 bg-uploom-500 hover:bg-uploom-400 disabled:opacity-60 rounded-lg transition-colors"
+                    >
+                      <Upload className="w-3.5 h-3.5" />
+                      <span>
+                        {handbookBusy
+                          ? 'Uploading...'
+                          : handbookStatus?.exists
+                          ? 'Replace PDF'
+                          : 'Upload PDF'}
+                      </span>
+                    </button>
+                  </div>
+                </div>
+
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div>
                     <h2 className="text-lg font-bold text-gray-950">Team Directory</h2>
@@ -1475,6 +1811,403 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               </section>
             )}
 
+            {/* Tab 1c: Developers Directory */}
+            {activeTab === 'developers' && (
+              <section className="space-y-4">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div>
+                    <h2 className="text-lg font-bold text-gray-950">Developers</h2>
+                    <p className="text-xs sm:text-sm text-gray-500">
+                      Assign developers to approved projects. They can set up project timeline stages and mark them done themselves (without seeing sales payout info).
+                    </p>
+                  </div>
+                  <div className="relative w-full sm:w-72">
+                    <Search className="w-4 h-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      value={developerSearch}
+                      onChange={(e) => setDeveloperSearch(e.target.value)}
+                      placeholder="Search developers..."
+                      className="w-full pl-9 pr-3 py-2 text-sm bg-white border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-uploom-500/30 focus:border-uploom-500"
+                    />
+                  </div>
+                </div>
+
+                {filteredDevelopers.length === 0 ? (
+                  <div className="bg-white border border-dashed border-gray-300 rounded-2xl p-12 text-center">
+                    <Code2 className="w-10 h-10 text-gray-300 mx-auto mb-3" />
+                    <h3 className="text-base font-bold text-gray-900">
+                      {activeDevelopers.length === 0
+                        ? 'No developers added yet'
+                        : 'No matching developers'}
+                    </h3>
+                    <p className="text-sm text-gray-500 mt-1 max-w-sm mx-auto">
+                      {activeDevelopers.length === 0
+                        ? 'Create a Developer account so you can assign them to approved projects to create and update timelines.'
+                        : 'Try clearing your search query.'}
+                    </p>
+                    {activeDevelopers.length === 0 && (
+                      <button
+                        type="button"
+                        onClick={() => openAddEmployeeModal('Development')}
+                        className="mt-5 inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold text-slate-950 bg-uploom-500 hover:bg-uploom-400 rounded-full shadow-sm transition-colors"
+                      >
+                        <UserPlus className="w-4 h-4" />
+                        <span>Add First Developer</span>
+                      </button>
+                    )}
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 gap-3">
+                    {filteredDevelopers.map((dev) => {
+                      const assignedLeadIds = projectAssignments
+                        .filter((a) => a.developerId === dev.id)
+                        .map((a) => a.leadId);
+                      const devStages = projectStages.filter((s) =>
+                        assignedLeadIds.includes(s.leadId)
+                      );
+                      const doneStages = devStages.filter((s) => s.isDone).length;
+                      return (
+                        <div
+                          key={dev.id}
+                          className="bg-white border border-gray-200/90 rounded-2xl p-4 sm:p-5 shadow-subtle hover:border-sky-300 transition-all"
+                        >
+                          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+                            <div className="flex items-center gap-3.5 min-w-0">
+                              <div className="w-11 h-11 rounded-xl bg-sky-50 border border-sky-200 text-sky-800 flex items-center justify-center font-bold text-base shrink-0">
+                                {(dev.fullName || dev.email).charAt(0).toUpperCase()}
+                              </div>
+                              <div className="min-w-0">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <h3 className="text-base font-bold text-gray-950 truncate">
+                                    {dev.fullName || 'Setup pending'}
+                                  </h3>
+                                  <span className="font-mono text-[10px] font-semibold uppercase tracking-wider px-2 py-0.5 rounded-full bg-sky-50 text-sky-800 border border-sky-200">
+                                    Developer
+                                  </span>
+                                  {dev.needsOnboarding && (
+                                    <span className="font-mono text-[10px] font-semibold uppercase tracking-wider px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200">
+                                      First login pending
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs sm:text-sm text-gray-500 mt-0.5">
+                                  <span className="truncate">{dev.email}</span>
+                                  {dev.phone && (
+                                    <>
+                                      <span className="text-gray-300">•</span>
+                                      <span>{dev.phone}</span>
+                                    </>
+                                  )}
+                                  <span className="text-gray-300">•</span>
+                                  <span>Joined {formatDate(dev.createdAt)}</span>
+                                </div>
+                              </div>
+                            </div>
+
+                            <div className="flex flex-wrap items-center justify-between lg:justify-end gap-4 sm:gap-6">
+                              <div className="grid grid-cols-3 gap-4 text-center">
+                                <div>
+                                  <p className="font-mono text-[10px] uppercase text-gray-400 font-semibold">
+                                    Projects
+                                  </p>
+                                  <p className="text-sm sm:text-base font-bold font-mono text-gray-950">
+                                    {assignedLeadIds.length}
+                                  </p>
+                                </div>
+                                <div>
+                                  <p className="font-mono text-[10px] uppercase text-uploom-700 font-semibold">
+                                    Done
+                                  </p>
+                                  <p className="text-sm sm:text-base font-bold font-mono text-uploom-700">
+                                    {doneStages}
+                                  </p>
+                                </div>
+                                <div>
+                                  <p className="font-mono text-[10px] uppercase text-sky-700 font-semibold">
+                                    Stages
+                                  </p>
+                                  <p className="text-sm sm:text-base font-bold font-mono text-sky-700">
+                                    {devStages.length}
+                                  </p>
+                                </div>
+                              </div>
+
+                              <div className="flex items-center gap-2 pl-2 border-l border-gray-100">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setActiveTab('projects');
+                                    setFocusedProjectId(null);
+                                  }}
+                                  className="px-3 py-1.5 text-xs font-semibold text-sky-800 bg-sky-50 hover:bg-sky-100 border border-sky-200 rounded-lg transition-colors"
+                                >
+                                  Assign Projects
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setRemoveEmpTarget(dev)}
+                                  className="p-2 text-gray-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors"
+                                  title="Remove developer (90-day retention)"
+                                  aria-label={`Remove ${dev.fullName || dev.email}`}
+                                >
+                                  <Trash2 className="w-4 h-4" />
+                                </button>
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </section>
+            )}
+
+            {/* Tab 1d: Approved Projects & Timelines */}
+            {activeTab === 'projects' && (
+              <section className="space-y-4">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div>
+                    <h2 className="text-lg font-bold text-gray-950">
+                      Approved Projects & Timelines
+                    </h2>
+                    <p className="text-xs sm:text-sm text-gray-500">
+                      Set up project stages, assign developers, and mark stages done as work progresses. The sales member who brought each project sees its timeline automatically (read-only).
+                    </p>
+                  </div>
+                  <div className="relative w-full sm:w-72">
+                    <Search className="w-4 h-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      value={projectSearch}
+                      onChange={(e) => setProjectSearch(e.target.value)}
+                      placeholder="Search project, company, or sales..."
+                      className="w-full pl-9 pr-3 py-2 text-sm bg-white border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-uploom-500/30 focus:border-uploom-500"
+                    />
+                  </div>
+                </div>
+
+                {approvedProjects.length === 0 ? (
+                  <div className="bg-white border border-dashed border-gray-300 rounded-2xl p-12 text-center">
+                    <FolderKanban className="w-10 h-10 text-gray-300 mx-auto mb-3" />
+                    <h3 className="text-base font-bold text-gray-900">
+                      {store.leads.some((l) => l.status === 'approved')
+                        ? 'No matching approved projects'
+                        : 'No approved projects yet'}
+                    </h3>
+                    <p className="text-sm text-gray-500 mt-1 max-w-md mx-auto">
+                      Approve a submitted lead in Pending Approvals to set up its timeline stages and assign a developer.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="space-y-4">
+                    {approvedProjects.map((project) => {
+                      const salesEmp = employeeMap.get(project.employeeId);
+                      const projectStageList = stagesByLead.get(project.id) || [];
+                      const assignedList = assignmentsByLead.get(project.id) || [];
+                      const assignedIds = new Set(assignedList.map((a) => a.developerId));
+                      const unassignedDevs = activeDevelopers.filter(
+                        (d) => !assignedIds.has(d.id)
+                      );
+                      const isExpanded =
+                        focusedProjectId === project.id ||
+                        (focusedProjectId === null && approvedProjects.length <= 5);
+                      const title = project.clientName || project.companyName || 'Untitled Project';
+
+                      return (
+                        <div
+                          key={project.id}
+                          className={`bg-white border rounded-2xl shadow-subtle overflow-hidden transition-colors ${
+                            focusedProjectId === project.id
+                              ? 'border-uploom-400 shadow-card'
+                              : 'border-gray-200/90'
+                          }`}
+                        >
+                          {/* Project Header */}
+                          <div className="p-5 space-y-3 border-b border-gray-100 bg-[#FAFBFC]/60">
+                            <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-3">
+                              <div className="space-y-1.5 min-w-0 flex-1">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <h3 className="text-base sm:text-lg font-bold text-gray-950 truncate">
+                                    {title}
+                                  </h3>
+                                  <LeadStatusBadge status="approved" />
+                                  {project.companyName && project.clientName && (
+                                    <span className="inline-flex items-center gap-1 text-xs text-gray-500">
+                                      <Building2 className="w-3.5 h-3.5" />
+                                      <span>{project.companyName}</span>
+                                    </span>
+                                  )}
+                                  {salesEmp?.deletedAt && (
+                                    <span className="font-mono text-[10px] font-semibold uppercase tracking-wider px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200">
+                                      Sales Left · Payout Protected
+                                    </span>
+                                  )}
+                                </div>
+
+                                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-gray-600">
+                                  {salesEmp && (
+                                    <span>
+                                      Sales:{' '}
+                                      <strong className="text-gray-900">
+                                        {salesEmp.fullName || salesEmp.email}
+                                      </strong>
+                                    </span>
+                                  )}
+                                  {project.reviewedAt && (
+                                    <>
+                                      <span className="text-gray-300">•</span>
+                                      <span>Approved {formatDate(project.reviewedAt)}</span>
+                                    </>
+                                  )}
+                                  <span className="text-gray-300">•</span>
+                                  <span className="font-mono font-semibold text-uploom-800">
+                                    {project.payoutPaid
+                                      ? 'Sales Paid'
+                                      : project.paymentReceived
+                                      ? 'Client Paid · Ready to Transfer'
+                                      : 'Awaiting Client Payment'}
+                                    {project.payoutAmount !== null
+                                      ? ` (${formatINR(project.payoutAmount)})`
+                                      : ''}
+                                  </span>
+                                </div>
+
+                                {project.requirements && (
+                                  <p className="text-xs sm:text-sm text-gray-600 leading-relaxed whitespace-pre-line pt-1">
+                                    {project.requirements}
+                                  </p>
+                                )}
+                              </div>
+
+                              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                                {!salesEmp?.deletedAt && (
+                                  <button
+                                    type="button"
+                                    onClick={() => openEditPayoutModal(project)}
+                                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-uploom-900 bg-white hover:bg-uploom-50 border border-uploom-200 rounded-lg transition-colors"
+                                  >
+                                    <Wallet className="w-3.5 h-3.5 text-uploom-600" />
+                                    <span>Payout</span>
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setFocusedProjectId((cur) =>
+                                      cur === project.id ? '__none__' : project.id
+                                    )
+                                  }
+                                  className="px-3 py-1.5 text-xs font-semibold text-gray-700 bg-white hover:bg-gray-50 border border-gray-200 rounded-lg transition-colors"
+                                >
+                                  {isExpanded ? 'Collapse' : 'Open Timeline'}
+                                </button>
+                              </div>
+                            </div>
+
+                            {/* Assigned Developers Row */}
+                            <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-gray-100">
+                              <span className="inline-flex items-center gap-1 font-mono text-[10px] font-semibold uppercase tracking-wider text-gray-500">
+                                <Code2 className="w-3.5 h-3.5 text-sky-600" />
+                                Assigned Developers:
+                              </span>
+
+                              {assignedList.map((assignment) => {
+                                const dev = developerMap.get(assignment.developerId);
+                                if (!dev) return null;
+                                return (
+                                  <span
+                                    key={assignment.id}
+                                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-sky-50 border border-sky-200 text-xs font-semibold text-sky-900"
+                                  >
+                                    <UserCheck className="w-3.5 h-3.5 text-sky-600" />
+                                    <span>{dev.fullName || dev.email}</span>
+                                    <button
+                                      type="button"
+                                      disabled={actionBusy}
+                                      onClick={() => handleUnassignDeveloper(project.id, dev.id)}
+                                      className="p-0.5 text-sky-500 hover:text-rose-600 rounded-full transition-colors"
+                                      title="Unassign developer"
+                                      aria-label={`Unassign ${dev.fullName || dev.email}`}
+                                    >
+                                      <X className="w-3 h-3" />
+                                    </button>
+                                  </span>
+                                );
+                              })}
+
+                              {assignedList.length === 0 && (
+                                <span className="text-xs italic text-gray-400">None yet</span>
+                              )}
+
+                              {assignPickerProjectId === project.id ? (
+                                <div className="inline-flex flex-wrap items-center gap-1.5">
+                                  {unassignedDevs.length === 0 ? (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setAssignPickerProjectId(null);
+                                        openAddEmployeeModal('Development');
+                                      }}
+                                      className="text-xs font-semibold text-uploom-700 hover:underline"
+                                    >
+                                      + Create Developer Account
+                                    </button>
+                                  ) : (
+                                    unassignedDevs.map((dev) => (
+                                      <button
+                                        key={dev.id}
+                                        type="button"
+                                        disabled={actionBusy}
+                                        onClick={() => handleAssignDeveloper(project.id, dev.id)}
+                                        className="px-2.5 py-1 text-xs font-semibold rounded-full bg-white hover:bg-sky-50 text-sky-800 border border-sky-300 transition-colors"
+                                      >
+                                        + {dev.fullName || dev.email}
+                                      </button>
+                                    ))
+                                  )}
+                                  <button
+                                    type="button"
+                                    onClick={() => setAssignPickerProjectId(null)}
+                                    className="px-2 py-1 text-xs text-gray-500 hover:text-gray-800"
+                                  >
+                                    Done
+                                  </button>
+                                </div>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => setAssignPickerProjectId(project.id)}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white hover:bg-sky-50 border border-dashed border-sky-300 text-xs font-semibold text-sky-800 transition-colors"
+                                >
+                                  <UserPlus className="w-3 h-3" />
+                                  <span>Assign Developer</span>
+                                </button>
+                              )}
+                            </div>
+                          </div>
+
+                          {/* Timeline Body */}
+                          {isExpanded && (
+                            <div className="p-5">
+                              <ProjectTimeline
+                                leadId={project.id}
+                                stages={projectStageList}
+                                canEdit={true}
+                                onStagesChange={handleStagesChange}
+                                onShowToast={showToast}
+                              />
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </section>
+            )}
+
             {/* Tab 2: Pending Approvals Queue */}
             {activeTab === 'pending' && (
               <section className="space-y-4">
@@ -1616,7 +2349,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     Archived Accounts ({RETENTION_DAYS}-Day Retention)
                   </h2>
                   <p className="text-xs sm:text-sm text-gray-500">
-                    Removed employees and managers lose portal login immediately. Their profile and data stay here for {RETENTION_DAYS} days before being permanently purged.
+                    Removed employees, managers, and developers lose portal login immediately. Their profile and data stay here for {RETENTION_DAYS} days before being permanently purged.
                   </p>
                 </div>
 
@@ -1633,6 +2366,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     {archivedEmployees.map((emp) => {
                       const daysLeft = getDaysRemaining(emp.purgeAt);
                       const isManager = emp.role === 'manager';
+                      const isDeveloper = emp.role === 'developer';
                       const stats = computeEmployeeStats(
                         store.leads.filter((l) => l.employeeId === emp.id)
                       );
@@ -1650,10 +2384,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                 className={`font-mono text-[10px] font-semibold uppercase tracking-wider px-2 py-0.5 rounded-full border ${
                                   isManager
                                     ? 'bg-indigo-50 text-indigo-800 border-indigo-200'
+                                    : isDeveloper
+                                    ? 'bg-sky-50 text-sky-800 border-sky-200'
                                     : 'bg-uploom-50 text-uploom-800 border-uploom-200'
                                 }`}
                               >
-                                {isManager ? 'Manager' : emp.department}
+                                {isManager ? 'Manager' : isDeveloper ? 'Developer' : emp.department}
                               </span>
                               <span className="font-mono text-[10px] font-semibold uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-rose-50 text-rose-700 border border-rose-200">
                                 {daysLeft} {daysLeft === 1 ? 'day' : 'days'} until permanent deletion
@@ -1662,7 +2398,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             <p className="text-xs sm:text-sm text-gray-500">
                               {emp.email} {emp.phone ? `· ${emp.phone}` : ''} · Removed {formatDate(emp.deletedAt)}
                             </p>
-                            {!isManager && (
+                            {!isManager && !isDeveloper && (
                               <p className="text-xs font-mono text-gray-500">
                                 Leads preserved: {stats.totalLeads} total ({stats.approvedLeads} approved,{' '}
                                 {stats.rejectedLeads} rejected)
@@ -1671,7 +2407,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           </div>
 
                           <div className="flex flex-wrap items-center gap-2 shrink-0">
-                            {!isManager && (
+                            {!isManager && !isDeveloper && (
                               <button
                                 type="button"
                                 onClick={() => {
@@ -1710,7 +2446,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             )}
           </>
         )}
-      </main>
 
       {/* Add Account Modal (department automatically determines account type) */}
       <PortalModal
@@ -1784,31 +2519,26 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           return (
             <form onSubmit={handleCreateEmployee} className="space-y-4" noValidate>
               <div>
-                <label className="block text-xs font-mono uppercase tracking-wider font-semibold text-gray-600 mb-1.5">
-                  Department
+                <label
+                  htmlFor="add-emp-department"
+                  className="block text-xs font-mono uppercase tracking-wider font-semibold text-gray-600 mb-1.5"
+                >
+                  Account Type / Department <span className="text-rose-500">*</span>
                 </label>
-                <div className="grid grid-cols-2 gap-2">
-                  {DEPARTMENT_OPTIONS.map((dept) => {
-                    const isSelected = newEmpDept === dept.id;
-                    const isMgmt = dept.id === 'Management';
-                    return (
-                      <button
-                        key={dept.id}
-                        type="button"
-                        onClick={() => setNewEmpDept(dept.id)}
-                        className={`p-3 rounded-xl border text-left transition-all ${
-                          isSelected
-                            ? isMgmt
-                              ? 'bg-indigo-50 border-indigo-500 text-indigo-950'
-                              : 'bg-uploom-50 border-uploom-500 text-uploom-950'
-                            : 'bg-[#FAFBFC] border-gray-200 text-gray-600 hover:bg-gray-50'
-                        }`}
-                      >
-                        <p className="text-sm font-bold">{dept.label}</p>
-                        <p className="text-[11px] opacity-80 mt-0.5">{dept.summary}</p>
-                      </button>
-                    );
-                  })}
+                <div className="relative">
+                  <select
+                    id="add-emp-department"
+                    value={newEmpDept}
+                    onChange={(e) => setNewEmpDept(e.target.value as EmployeeDepartment)}
+                    className="w-full appearance-none pl-3.5 pr-10 py-2.5 text-sm font-semibold text-gray-950 bg-[#FAFBFC] border border-gray-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-uploom-500/30 focus:border-uploom-500 cursor-pointer transition-all"
+                  >
+                    {DEPARTMENT_OPTIONS.map((dept) => (
+                      <option key={dept.id} value={dept.id}>
+                        {dept.label} — {dept.accountLabel} ({dept.summary})
+                      </option>
+                    ))}
+                  </select>
+                  <ChevronDown className="w-4 h-4 text-gray-400 absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                 </div>
               </div>
 
@@ -1816,6 +2546,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 className={`p-3 rounded-xl border text-xs leading-relaxed ${
                   selectedDeptCfg.id === 'Management'
                     ? 'bg-indigo-50/70 border-indigo-200/80 text-indigo-900'
+                    : selectedDeptCfg.id === 'Development'
+                    ? 'bg-sky-50/70 border-sky-200/80 text-sky-900'
                     : 'bg-uploom-50/70 border-uploom-200/80 text-uploom-900'
                 }`}
               >
@@ -2070,16 +2802,26 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         </form>
       </PortalModal>
 
-      {/* Soft Delete Employee/Manager Confirm */}
+      {/* Soft Delete Employee/Manager/Developer Confirm */}
       <ConfirmDialog
         open={Boolean(removeEmpTarget)}
-        title={removeEmpTarget?.role === 'manager' ? 'Remove Manager' : 'Remove Employee'}
+        title={
+          removeEmpTarget?.role === 'manager'
+            ? 'Remove Manager'
+            : removeEmpTarget?.role === 'developer'
+            ? 'Remove Developer'
+            : 'Remove Employee'
+        }
         tone="warning"
         busy={actionBusy}
         description={
           removeEmpTarget
             ? `Remove ${removeEmpTarget.fullName || removeEmpTarget.email} from active ${
-                removeEmpTarget.role === 'manager' ? 'managers' : 'employees'
+                removeEmpTarget.role === 'manager'
+                  ? 'managers'
+                  : removeEmpTarget.role === 'developer'
+                  ? 'developers'
+                  : 'employees'
               }? They will be signed out immediately, and their data will remain stored for ${RETENTION_DAYS} days before being permanently deleted. You can restore them anytime during those ${RETENTION_DAYS} days.`
             : ''
         }
@@ -2094,6 +2836,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         title={
           purgeEmpTarget?.role === 'manager'
             ? 'Permanently Delete Manager'
+            : purgeEmpTarget?.role === 'developer'
+            ? 'Permanently Delete Developer'
             : 'Permanently Delete Employee & Leads'
         }
         tone="danger"
@@ -2103,6 +2847,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             ? `This will immediately and permanently delete ${purgeEmpTarget.fullName || purgeEmpTarget.email}${
                 purgeEmpTarget.role === 'manager'
                   ? ' (slots they opened will keep their name for attribution).'
+                  : purgeEmpTarget.role === 'developer'
+                  ? ' (completed stages will keep their name for attribution).'
                   : ' along with all of their submitted leads.'
               } This action cannot be undone.`
             : ''
@@ -2111,6 +2857,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         onConfirm={handlePurgeEmployee}
         onCancel={() => setPurgeEmpTarget(null)}
       />
-    </div>
+    </PortalShell>
   );
 };

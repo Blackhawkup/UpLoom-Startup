@@ -1,15 +1,22 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
-  ArrowLeft,
+  ArrowRight,
+  BookOpen,
   Building2,
   CheckCircle2,
+  ChevronDown,
+  Download,
   Edit3,
+  ExternalLink,
   Eye,
   EyeOff,
   FileText,
+  FolderKanban,
+  HelpCircle,
   IndianRupee,
+  LayoutDashboard,
+  ListChecks,
   Lock,
-  LogOut,
   Mail,
   Phone,
   Plus,
@@ -17,16 +24,23 @@ import {
   Send,
   Trash2,
   Undo2,
-  UserCog,
 } from 'lucide-react';
 import {
   EmployeeRecord,
   EmployeeStoreData,
   LeadRecord,
   LeadStatus,
+  ProjectStageRecord,
   SaveLeadInput,
 } from '../../types/employee';
 import { computeEmployeeStats } from '../../services/employeeStore';
+import { sbFetchProjectStages } from '../../services/projectStore';
+import {
+  HANDBOOK_META,
+  HandbookStatus,
+  sbGetHandbookDownloadUrl,
+  sbGetHandbookStatus,
+} from '../../services/handbookStore';
 import {
   sbCreateLead,
   sbDeleteLead,
@@ -35,14 +49,10 @@ import {
   sbUpdateLead,
   sbWithdrawLead,
 } from '../../services/supabaseStore';
-import {
-  formatDate,
-  formatINR,
-  getEmailValidationError,
-  getPhoneValidationError,
-} from '../../utils/crypto';
-import { UpLoomLogo } from '../UpLoomLogo';
+import { formatDate, formatINR, getEmailValidationError, getPhoneValidationError } from '../../utils/crypto';
 import { ConfirmDialog, LeadStatusBadge, PortalModal } from './StatusBadge';
+import { ProjectTimeline } from './ProjectTimeline';
+import { PortalNavGroup, PortalShell } from './PortalShell';
 
 interface EmployeeDashboardProps {
   employee: EmployeeRecord;
@@ -61,6 +71,46 @@ const emptyLeadForm: SaveLeadInput = {
   estimatedValue: '',
 };
 
+type SalesTab = 'overview' | 'leads' | 'approved' | 'faq';
+
+const SALES_FAQS: ReadonlyArray<{
+  id: string;
+  question: string;
+  answer: string;
+  ctaTab?: SalesTab;
+  ctaLabel?: string;
+}> = [
+  {
+    id: 'find-clients',
+    question: 'How do I find clients?',
+    answer:
+      'Download and use the handbook, or use your own approach using an AI agent, GPT, or whatever works for you.',
+  },
+  {
+    id: 'commission',
+    question: 'How much do I get?',
+    answer: 'Check your offer letter for the percentage.',
+  },
+  {
+    id: 'active-months',
+    question: 'What are active months?',
+    answer: 'Active months are ones in which you bring in at least 1 client.',
+  },
+  {
+    id: 'when-paid',
+    question: 'When do I get paid?',
+    answer:
+      'Check the Approved Projects section. When we get paid, we transfer your funds 1-2 days after.',
+    ctaTab: 'approved',
+    ctaLabel: 'Go to Approved Projects',
+  },
+  {
+    id: 'after-leaving',
+    question: 'Will I get paid even after I leave?',
+    answer: 'For approved projects, you will get paid even after you leave.',
+  },
+];
+
 export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
   employee,
   store,
@@ -68,6 +118,13 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
   onLogout,
   onBackToSite,
 }) => {
+  const [activeTab, setActiveTab] = useState<SalesTab>('overview');
+  const [openFaqId, setOpenFaqId] = useState<string | null>(SALES_FAQS[0].id);
+  const [projectStages, setProjectStages] = useState<ProjectStageRecord[]>([]);
+  const [expandedTimelineIds, setExpandedTimelineIds] = useState<Record<string, boolean>>({});
+  const [handbookStatus, setHandbookStatus] = useState<HandbookStatus | null>(null);
+  const [handbookBusy, setHandbookBusy] = useState<'view' | 'download' | null>(null);
+  const [handbookError, setHandbookError] = useState<string | null>(null);
   const [statusFilter, setStatusFilter] = useState<'all' | LeadStatus>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [toast, setToast] = useState<string | null>(null);
@@ -109,6 +166,70 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
         .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
     [store.leads, employee.id]
   );
+
+  const myApprovedLeads = useMemo(
+    () => myLeads.filter((l) => l.status === 'approved'),
+    [myLeads]
+  );
+
+  const stagesByLead = useMemo(() => {
+    const map = new Map<string, ProjectStageRecord[]>();
+    for (const s of projectStages) {
+      const arr = map.get(s.leadId) || [];
+      arr.push(s);
+      map.set(s.leadId, arr);
+    }
+    return map;
+  }, [projectStages]);
+
+  useEffect(() => {
+    let active = true;
+    sbFetchProjectStages().then((res) => {
+      if (!active || !res.ok) return;
+      setProjectStages(res.stages);
+    });
+    sbGetHandbookStatus().then((res) => {
+      if (!active || !res.ok) return;
+      setHandbookStatus(res.status);
+    });
+    return () => {
+      active = false;
+    };
+  }, [activeTab, myApprovedLeads.length]);
+
+  const handleOpenHandbook = async (download: boolean) => {
+    if (handbookBusy) return;
+    setHandbookError(null);
+    setHandbookBusy(download ? 'download' : 'view');
+    try {
+      const res = await sbGetHandbookDownloadUrl(300, download);
+      if (!res.ok) {
+        setHandbookError(res.error);
+        if (res.notFound) {
+          setHandbookStatus({ exists: false, updatedAt: null, sizeBytes: null });
+        }
+        return;
+      }
+      if (download) {
+        const a = document.createElement('a');
+        a.href = res.url;
+        a.download = HANDBOOK_META.fileName;
+        a.rel = 'noopener noreferrer';
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        showToast('Downloading Sales Handbook PDF...');
+      } else {
+        window.open(res.url, '_blank', 'noopener,noreferrer');
+      }
+    } finally {
+      setHandbookBusy(null);
+    }
+  };
+
+  const toggleTimeline = (leadId: string) => {
+    setExpandedTimelineIds((prev) => ({ ...prev, [leadId]: !prev[leadId] }));
+  };
 
   const stats = useMemo(() => computeEmployeeStats(myLeads), [myLeads]);
 
@@ -301,132 +422,449 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
     }
   };
 
+  const navGroups: PortalNavGroup[] = [
+    {
+      label: 'Workspace',
+      items: [
+        {
+          id: 'overview',
+          label: 'Overview',
+          icon: <LayoutDashboard className="w-4 h-4" />,
+        },
+        {
+          id: 'leads',
+          label: 'My Leads',
+          icon: <FileText className="w-4 h-4" />,
+          badge: myLeads.length > 0 ? { value: myLeads.length, tone: 'neutral' } : undefined,
+        },
+        {
+          id: 'approved',
+          label: 'Approved Projects',
+          icon: <FolderKanban className="w-4 h-4" />,
+          badge:
+            myApprovedLeads.length > 0
+              ? { value: myApprovedLeads.length, tone: 'teal' }
+              : undefined,
+        },
+        {
+          id: 'faq',
+          label: 'FAQ',
+          icon: <HelpCircle className="w-4 h-4" />,
+        },
+      ],
+    },
+  ];
+
+  const pageMeta: Record<SalesTab, { title: string; subtitle: string }> = {
+    overview: {
+      title: 'Overview',
+      subtitle: `Welcome back, ${employee.fullName || employee.email}. Track leads, approvals, and payouts at a glance.`,
+    },
+    leads: {
+      title: 'My Leads',
+      subtitle: 'Save prospects as drafts anytime. Add an email or phone number when submitting for approval.',
+    },
+    approved: {
+      title: 'Approved Projects',
+      subtitle: 'Track project timelines and payout status. Funds are transferred 1-2 days after we get paid.',
+    },
+    faq: {
+      title: 'FAQ',
+      subtitle: 'Quick answers about finding clients, commissions, active months, and payouts.',
+    },
+  };
+
   return (
-    <div className="min-h-screen bg-[#FAFBFC] text-[#0B0F17] flex flex-col">
-      {/* Top Portal Bar */}
-      <header className="sticky top-0 z-30 bg-white/90 backdrop-blur-md border-b border-gray-200/80">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-3 min-w-0">
-            <UpLoomLogo size="sm" />
-            <span className="hidden sm:inline-block h-5 w-px bg-gray-200" />
-            <span className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-uploom-50 border border-uploom-200 text-uploom-800 font-mono text-[10px] font-semibold uppercase tracking-wider shrink-0">
-              {employee.department} Portal
-            </span>
-          </div>
-
-          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={openProfileModal}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs sm:text-sm font-medium text-gray-700 hover:text-gray-950 hover:bg-gray-100 rounded-lg transition-colors"
-            >
-              <UserCog className="w-4 h-4 text-uploom-600" />
-              <span className="hidden sm:inline">Profile & Password</span>
-            </button>
-            <button
-              type="button"
-              onClick={onBackToSite}
-              className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 text-xs sm:text-sm font-medium text-gray-600 hover:text-gray-950 hover:bg-gray-100 rounded-lg transition-colors"
-            >
-              <ArrowLeft className="w-4 h-4" />
-              <span className="hidden md:inline">Website</span>
-            </button>
-            <button
-              type="button"
-              onClick={onLogout}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs sm:text-sm font-medium text-gray-700 bg-white border border-gray-200 hover:bg-gray-50 rounded-lg transition-colors"
-            >
-              <LogOut className="w-4 h-4" />
-              <span className="hidden sm:inline">Sign Out</span>
-            </button>
-          </div>
+    <PortalShell
+      roleLabel={`${employee.department} Portal`}
+      roleBadgeClassName="bg-uploom-50 border border-uploom-200 text-uploom-800"
+      avatarClassName="bg-uploom-50 border-uploom-200 text-uploom-800"
+      userName={employee.fullName || employee.department}
+      userEmail={employee.email}
+      navGroups={navGroups}
+      activeId={activeTab}
+      onSelect={(id) => setActiveTab(id as SalesTab)}
+      pageTitle={pageMeta[activeTab].title}
+      pageSubtitle={pageMeta[activeTab].subtitle}
+      onProfileClick={openProfileModal}
+      onBackToSite={onBackToSite}
+      onLogout={onLogout}
+      headerAction={
+        <button
+          type="button"
+          onClick={openAddLeadModal}
+          className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 sm:px-4 sm:py-2 text-xs sm:text-sm font-semibold text-slate-950 bg-uploom-500 hover:bg-uploom-400 active:scale-[0.99] rounded-full shadow-[0_4px_14px_-2px_rgba(0,209,178,0.4)] transition-all"
+        >
+          <Plus className="w-4 h-4" />
+          <span className="hidden sm:inline">Add New Lead</span>
+          <span className="sm:hidden">Add</span>
+        </button>
+      }
+    >
+      {/* Toast */}
+      {toast && (
+        <div className="fixed bottom-5 right-5 z-50 bg-slate-950 text-white text-sm font-medium px-4 py-3 rounded-xl shadow-xl border border-slate-800 flex items-center gap-2">
+          <CheckCircle2 className="w-4 h-4 text-uploom-400 shrink-0" />
+          <span>{toast}</span>
         </div>
-      </header>
+      )}
 
-      <main className="flex-grow max-w-7xl mx-auto w-full px-4 sm:px-6 lg:px-8 py-6 sm:py-8 space-y-6">
-        {/* Toast */}
-        {toast && (
-          <div className="fixed bottom-5 right-5 z-50 bg-slate-950 text-white text-sm font-medium px-4 py-3 rounded-xl shadow-xl border border-slate-800 flex items-center gap-2">
-            <CheckCircle2 className="w-4 h-4 text-uploom-400 shrink-0" />
-            <span>{toast}</span>
+      {inlineError && (
+        <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-sm text-rose-800">
+          {inlineError}
+        </div>
+      )}
+
+      {/* Overview Tab */}
+      {activeTab === 'overview' && (
+        <div className="space-y-6">
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 sm:gap-4">
+            <div className="bg-white border border-gray-200/90 rounded-2xl p-4 sm:p-5 shadow-subtle">
+              <p className="font-mono text-[10px] uppercase tracking-wider text-gray-500 font-semibold">
+                Total Leads
+              </p>
+              <p className="text-2xl sm:text-3xl font-bold text-gray-950 font-mono mt-1.5">
+                {stats.totalLeads}
+              </p>
+            </div>
+            <div className="bg-white border border-gray-200/90 rounded-2xl p-4 sm:p-5 shadow-subtle">
+              <p className="font-mono text-[10px] uppercase tracking-wider text-gray-500 font-semibold">
+                Drafts
+              </p>
+              <p className="text-2xl sm:text-3xl font-bold text-gray-700 font-mono mt-1.5">
+                {stats.draftLeads}
+              </p>
+            </div>
+            <div className="bg-white border border-amber-200/80 rounded-2xl p-4 sm:p-5 shadow-subtle">
+              <p className="font-mono text-[10px] uppercase tracking-wider text-amber-700 font-semibold">
+                Pending
+              </p>
+              <p className="text-2xl sm:text-3xl font-bold text-amber-700 font-mono mt-1.5">
+                {stats.pendingLeads}
+              </p>
+            </div>
+            <div className="bg-white border border-uploom-200 rounded-2xl p-4 sm:p-5 shadow-subtle">
+              <p className="font-mono text-[10px] uppercase tracking-wider text-uploom-700 font-semibold">
+                Approved
+              </p>
+              <p className="text-2xl sm:text-3xl font-bold text-uploom-700 font-mono mt-1.5">
+                {stats.approvedLeads}
+              </p>
+            </div>
+            <div className="bg-white border border-rose-200/80 rounded-2xl p-4 sm:p-5 shadow-subtle">
+              <p className="font-mono text-[10px] uppercase tracking-wider text-rose-600 font-semibold">
+                Rejected
+              </p>
+              <p className="text-2xl sm:text-3xl font-bold text-rose-600 font-mono mt-1.5">
+                {stats.rejectedLeads}
+              </p>
+            </div>
+            <div className="bg-slate-950 text-white rounded-2xl p-4 sm:p-5 shadow-card">
+              <p className="font-mono text-[10px] uppercase tracking-wider text-uploom-300 font-semibold">
+                Total Payout
+              </p>
+              <p className="text-2xl sm:text-3xl font-bold font-mono mt-1.5">
+                {formatINR(stats.totalPayable)}
+              </p>
+              <p className="text-[11px] font-mono text-gray-400 mt-0.5">
+                Paid: {formatINR(stats.paidAmount)}
+              </p>
+            </div>
           </div>
-        )}
 
-        {/* Greeting & CTA */}
-        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-          <div>
-            <p className="font-mono text-[11px] uppercase tracking-wider font-semibold text-uploom-700 mb-1">
-              Welcome back · {employee.department} Team
-            </p>
-            <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-gray-950">
-              {employee.fullName || employee.email}
-            </h1>
-            <p className="text-sm text-gray-600 mt-1">
-              Save leads anytime as drafts. Add an email or phone number when submitting for approval.
-            </p>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <button
+              type="button"
+              onClick={() => setActiveTab('leads')}
+              className="w-full text-left bg-white hover:border-uploom-400 border border-gray-200/90 rounded-2xl p-5 shadow-subtle hover:shadow-card transition-all flex items-center justify-between gap-4 group"
+            >
+              <div className="flex items-start gap-3.5 min-w-0">
+                <div className="w-11 h-11 rounded-2xl bg-gray-100 text-gray-700 flex items-center justify-center shrink-0">
+                  <FileText className="w-5 h-5" />
+                </div>
+                <div className="min-w-0">
+                  <p className="text-base font-bold text-gray-950">Manage My Leads</p>
+                  <p className="text-xs text-gray-500 mt-0.5">
+                    Add drafts, edit contacts, or submit leads for approval.
+                  </p>
+                </div>
+              </div>
+              <ArrowRight className="w-5 h-5 text-gray-300 group-hover:text-uploom-600 shrink-0 transition-transform group-hover:translate-x-0.5" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveTab('approved')}
+              className="w-full text-left bg-gradient-to-r from-uploom-50/70 via-white to-white hover:border-uploom-400 border border-uploom-200/90 rounded-2xl p-5 shadow-subtle hover:shadow-card transition-all flex items-center justify-between gap-4 group"
+            >
+              <div className="flex items-start gap-3.5 min-w-0">
+                <div className="w-11 h-11 rounded-2xl bg-uploom-100 text-uploom-700 flex items-center justify-center shrink-0">
+                  <FolderKanban className="w-5 h-5" />
+                </div>
+                <div className="min-w-0">
+                  <p className="text-base font-bold text-gray-950">Approved Projects & Timelines</p>
+                  <p className="text-xs text-gray-500 mt-0.5">
+                    Check project stages and client payment status.
+                  </p>
+                </div>
+              </div>
+              <ArrowRight className="w-5 h-5 text-uploom-600 shrink-0 transition-transform group-hover:translate-x-0.5" />
+            </button>
           </div>
 
           <button
             type="button"
-            onClick={openAddLeadModal}
-            className="inline-flex items-center justify-center gap-2 px-5 py-2.5 text-sm font-semibold text-slate-950 bg-uploom-500 hover:bg-uploom-400 active:scale-[0.99] rounded-full shadow-[0_4px_16px_-2px_rgba(0,209,178,0.4)] transition-all shrink-0 self-start sm:self-auto"
+            onClick={() => setActiveTab('faq')}
+            className="w-full text-left bg-white hover:border-gray-300 border border-gray-200/90 rounded-2xl px-5 py-4 shadow-subtle transition-colors flex items-center justify-between gap-3 group"
           >
-            <Plus className="w-4 h-4" />
-            <span>Add New Lead</span>
+            <span className="flex items-center gap-2.5 text-sm font-semibold text-gray-800">
+              <HelpCircle className="w-4 h-4 text-uploom-600 shrink-0" />
+              <span>Have questions about commissions, active months, or payouts? Check the FAQ.</span>
+            </span>
+            <ArrowRight className="w-4 h-4 text-gray-400 group-hover:text-gray-700 shrink-0" />
           </button>
         </div>
+      )}
 
-        {/* KPI Cards */}
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 sm:gap-4">
-          <div className="bg-white border border-gray-200/90 rounded-2xl p-4 shadow-subtle">
-            <p className="font-mono text-[10px] uppercase tracking-wider text-gray-500 font-semibold">
-              Total Leads
-            </p>
-            <p className="text-2xl font-bold text-gray-950 font-mono mt-1">{stats.totalLeads}</p>
-          </div>
-          <div className="bg-white border border-gray-200/90 rounded-2xl p-4 shadow-subtle">
-            <p className="font-mono text-[10px] uppercase tracking-wider text-gray-500 font-semibold">
-              Drafts
-            </p>
-            <p className="text-2xl font-bold text-gray-700 font-mono mt-1">{stats.draftLeads}</p>
-          </div>
-          <div className="bg-white border border-amber-200/80 rounded-2xl p-4 shadow-subtle">
-            <p className="font-mono text-[10px] uppercase tracking-wider text-amber-700 font-semibold">
-              Pending
-            </p>
-            <p className="text-2xl font-bold text-amber-700 font-mono mt-1">{stats.pendingLeads}</p>
-          </div>
-          <div className="bg-white border border-uploom-200 rounded-2xl p-4 shadow-subtle">
-            <p className="font-mono text-[10px] uppercase tracking-wider text-uploom-700 font-semibold">
-              Approved
-            </p>
-            <p className="text-2xl font-bold text-uploom-700 font-mono mt-1">{stats.approvedLeads}</p>
-          </div>
-          <div className="bg-white border border-rose-200/80 rounded-2xl p-4 shadow-subtle">
-            <p className="font-mono text-[10px] uppercase tracking-wider text-rose-600 font-semibold">
-              Rejected
-            </p>
-            <p className="text-2xl font-bold text-rose-600 font-mono mt-1">{stats.rejectedLeads}</p>
-          </div>
-          <div className="bg-slate-950 text-white rounded-2xl p-4 shadow-card">
-            <p className="font-mono text-[10px] uppercase tracking-wider text-uploom-300 font-semibold">
-              Total Payout
-            </p>
-            <p className="text-2xl font-bold font-mono mt-1">{formatINR(stats.totalPayable)}</p>
-            <p className="text-[10px] font-mono text-gray-400 mt-0.5">
-              Paid: {formatINR(stats.paidAmount)}
-            </p>
-          </div>
-        </div>
+      {/* Approved Projects Tab (with read-only timelines) */}
+      {activeTab === 'approved' && (
+          <section className="space-y-4">
+            <div>
+              <h2 className="text-lg font-bold text-gray-950">Approved Projects</h2>
+              <p className="text-xs sm:text-sm text-gray-500">
+                Track progress timelines and payout status for your approved projects. When client payment arrives, your funds are transferred 1-2 days after.
+              </p>
+            </div>
 
-        {inlineError && (
-          <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-sm text-rose-800">
-            {inlineError}
-          </div>
+            {myApprovedLeads.length === 0 ? (
+              <div className="bg-white border border-dashed border-gray-300 rounded-2xl p-12 text-center">
+                <FolderKanban className="w-10 h-10 text-gray-300 mx-auto mb-3" />
+                <h3 className="text-base font-bold text-gray-900">No approved projects yet</h3>
+                <p className="text-sm text-gray-500 mt-1 max-w-sm mx-auto">
+                  Once the admin approves one of your submitted leads, its timeline and payout status will show up here.
+                </p>
+              </div>
+            ) : (
+              <div className="space-y-4">
+                {myApprovedLeads.map((project) => {
+                  const title = project.clientName || project.companyName || 'Approved Project';
+                  const projectStageList = stagesByLead.get(project.id) || [];
+                  return (
+                    <div
+                      key={project.id}
+                      className="bg-white border border-gray-200/90 rounded-2xl shadow-subtle overflow-hidden"
+                    >
+                      <div className="p-5 border-b border-gray-100 bg-[#FAFBFC]/60 space-y-3">
+                        <div className="flex flex-wrap items-start justify-between gap-3">
+                          <div className="space-y-1 min-w-0">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <h3 className="text-base sm:text-lg font-bold text-gray-950">
+                                {title}
+                              </h3>
+                              <LeadStatusBadge status="approved" />
+                              {project.companyName && project.clientName && (
+                                <span className="inline-flex items-center gap-1 text-xs text-gray-500">
+                                  <Building2 className="w-3.5 h-3.5" />
+                                  <span>{project.companyName}</span>
+                                </span>
+                              )}
+                            </div>
+                            {project.reviewedAt && (
+                              <p className="text-xs text-gray-500">
+                                Approved {formatDate(project.reviewedAt)}
+                              </p>
+                            )}
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-2">
+                            <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-uploom-50 border border-uploom-200 text-xs sm:text-sm font-bold text-uploom-950">
+                              <IndianRupee className="w-3.5 h-3.5 text-uploom-600" />
+                              <span>
+                                {project.payoutAmount !== null
+                                  ? formatINR(project.payoutAmount)
+                                  : 'Payout pending'}
+                              </span>
+                            </div>
+                            <span
+                              className={`text-[11px] font-mono uppercase tracking-wider px-2.5 py-1.5 rounded-xl border font-semibold ${
+                                project.payoutPaid
+                                  ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                                  : project.paymentReceived
+                                  ? 'bg-amber-50 border-amber-200 text-amber-800'
+                                  : 'bg-white border-gray-200 text-gray-700'
+                              }`}
+                            >
+                              {project.payoutPaid
+                                ? 'Paid'
+                                : project.paymentReceived
+                                ? 'Client Paid · Transfer in 1-2 days'
+                                : 'After Client Payment'}
+                            </span>
+                          </div>
+                        </div>
+
+                        {project.payoutNote && (
+                          <p className="text-xs text-uploom-900 bg-uploom-50/70 border border-uploom-200/70 rounded-xl px-3 py-2">
+                            Note: {project.payoutNote}
+                          </p>
+                        )}
+                      </div>
+
+                      <div className="p-5">
+                        <ProjectTimeline
+                          leadId={project.id}
+                          stages={projectStageList}
+                          canEdit={false}
+                          onStagesChange={() => {}}
+                          compact={true}
+                        />
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+        )}
+
+        {/* FAQ Tab */}
+        {activeTab === 'faq' && (
+          <section className="space-y-4">
+            <div>
+              <h2 className="text-lg font-bold text-gray-950">Frequently Asked Questions</h2>
+              <p className="text-xs sm:text-sm text-gray-500">
+                Quick answers about finding clients, commissions, active months, and payouts.
+              </p>
+            </div>
+
+            {/* Official Sales Handbook Resource Card */}
+            <div className="bg-gradient-to-r from-uploom-50/80 via-white to-white border border-uploom-200/90 rounded-2xl p-5 shadow-subtle flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div className="flex items-start gap-3.5 min-w-0">
+                <div className="w-11 h-11 rounded-2xl bg-uploom-100 text-uploom-800 flex items-center justify-center shrink-0">
+                  <BookOpen className="w-5 h-5" />
+                </div>
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h3 className="text-sm sm:text-base font-bold text-gray-950">
+                      {HANDBOOK_META.title}
+                    </h3>
+                    <span className="font-mono text-[10px] font-semibold uppercase tracking-wider px-2 py-0.5 rounded-full bg-uploom-100 text-uploom-900">
+                      Use this guide
+                    </span>
+                  </div>
+                  <p className="text-xs text-gray-600 mt-0.5">{HANDBOOK_META.subtitle}</p>
+                  {handbookStatus && !handbookStatus.exists && (
+                    <p className="text-xs text-amber-700 mt-1.5">
+                      PDF pending upload by admin. Check back shortly or ask your team lead.
+                    </p>
+                  )}
+                  {handbookError && (
+                    <p className="text-xs text-rose-700 mt-1.5 font-medium">{handbookError}</p>
+                  )}
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  disabled={handbookBusy !== null}
+                  onClick={() => void handleOpenHandbook(false)}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-uploom-900 bg-white hover:bg-uploom-50 border border-uploom-200 disabled:opacity-60 rounded-xl transition-colors"
+                >
+                  <ExternalLink className="w-3.5 h-3.5 text-uploom-600" />
+                  <span>{handbookBusy === 'view' ? 'Opening...' : 'View PDF'}</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={handbookBusy !== null}
+                  onClick={() => void handleOpenHandbook(true)}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-slate-950 bg-uploom-500 hover:bg-uploom-400 disabled:opacity-60 rounded-xl shadow-sm transition-colors"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>{handbookBusy === 'download' ? 'Preparing...' : 'Download'}</span>
+                </button>
+              </div>
+            </div>
+
+            <div className="space-y-2.5">
+              {SALES_FAQS.map((item) => {
+                const isOpen = openFaqId === item.id;
+                return (
+                  <div
+                    key={item.id}
+                    className={`bg-white border rounded-2xl transition-colors overflow-hidden ${
+                      isOpen ? 'border-uploom-300 shadow-subtle' : 'border-gray-200/90'
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => setOpenFaqId((cur) => (cur === item.id ? null : item.id))}
+                      className="w-full px-5 py-4 flex items-center justify-between gap-4 text-left hover:bg-[#FAFBFC] transition-colors"
+                      aria-expanded={isOpen}
+                    >
+                      <span className="text-sm sm:text-base font-bold text-gray-950">
+                        {item.question}
+                      </span>
+                      <ChevronDown
+                        className={`w-4 h-4 text-gray-400 shrink-0 transition-transform duration-200 ${
+                          isOpen ? 'rotate-180 text-uploom-600' : ''
+                        }`}
+                      />
+                    </button>
+                    {isOpen && (
+                      <div className="px-5 pb-4 pt-1 border-t border-gray-100 space-y-3">
+                        <p className="text-sm text-gray-700 leading-relaxed">{item.answer}</p>
+                        <div className="flex flex-wrap items-center gap-2">
+                          {item.id === 'find-clients' && (
+                            <button
+                              type="button"
+                              disabled={handbookBusy !== null}
+                              onClick={() => void handleOpenHandbook(true)}
+                              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-slate-950 bg-uploom-500 hover:bg-uploom-400 disabled:opacity-60 rounded-lg transition-colors"
+                            >
+                              <Download className="w-3.5 h-3.5" />
+                              <span>Download Sales Handbook</span>
+                            </button>
+                          )}
+                          {item.ctaTab && item.ctaLabel && (
+                            <button
+                              type="button"
+                              onClick={() => setActiveTab(item.ctaTab!)}
+                              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-uploom-900 bg-uploom-50 hover:bg-uploom-100 border border-uploom-200 rounded-lg transition-colors"
+                            >
+                              <FolderKanban className="w-3.5 h-3.5 text-uploom-600" />
+                              <span>{item.ctaLabel}</span>
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Contact Team Lead Card */}
+            <div className="bg-[#FAFBFC] border border-gray-200/90 rounded-2xl p-5 flex items-start gap-3.5">
+              <div className="w-10 h-10 rounded-xl bg-white border border-gray-200 text-uploom-700 flex items-center justify-center shrink-0">
+                <HelpCircle className="w-5 h-5" />
+              </div>
+              <div className="min-w-0">
+                <h3 className="text-sm sm:text-base font-bold text-gray-950">
+                  Your question not listed here?
+                </h3>
+                <p className="text-xs sm:text-sm text-gray-600 mt-0.5">
+                  Reach out to your team lead for more information.
+                </p>
+              </div>
+            </div>
+          </section>
         )}
 
         {/* Filter & Search Bar */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-2 border-t border-gray-200">
+        {activeTab === 'leads' && (
+        <>
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1">
           <div className="flex flex-wrap items-center gap-1.5">
             {(['all', 'draft', 'pending', 'approved', 'rejected'] as const).map((status) => (
               <button
@@ -534,24 +972,53 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
                       )}
 
                       {lead.status === 'approved' && (
-                        <div className="flex flex-wrap items-center gap-3 p-3 rounded-xl bg-uploom-50/70 border border-uploom-200/80">
-                          <div className="inline-flex items-center gap-1.5 text-sm font-bold text-uploom-950">
-                            <IndianRupee className="w-4 h-4 text-uploom-600" />
-                            <span>
-                              {lead.payoutAmount !== null
-                                ? `Approved Payout: ${formatINR(lead.payoutAmount)}`
-                                : 'Payout amount pending admin update'}
+                        <div className="space-y-2.5">
+                          <div className="flex flex-wrap items-center gap-3 p-3 rounded-xl bg-uploom-50/70 border border-uploom-200/80">
+                            <div className="inline-flex items-center gap-1.5 text-sm font-bold text-uploom-950">
+                              <IndianRupee className="w-4 h-4 text-uploom-600" />
+                              <span>
+                                {lead.payoutAmount !== null
+                                  ? `Approved Payout: ${formatINR(lead.payoutAmount)}`
+                                  : 'Payout amount pending admin update'}
+                              </span>
+                            </div>
+                            <span className="text-[11px] font-mono uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-white border border-uploom-200 text-uploom-800 font-semibold">
+                              {lead.payoutPaid
+                                ? 'Paid'
+                                : lead.paymentReceived
+                                ? 'Client Paid · Transfer in 1-2 days'
+                                : 'Payable after client payment'}
                             </span>
+                            {lead.payoutNote && (
+                              <span className="text-xs text-uploom-800">{lead.payoutNote}</span>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => toggleTimeline(lead.id)}
+                              className="ml-auto inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white border border-uploom-200 text-xs font-semibold text-uploom-900 hover:bg-uploom-50 transition-colors"
+                            >
+                              <ListChecks className="w-3.5 h-3.5 text-uploom-600" />
+                              <span>
+                                {expandedTimelineIds[lead.id] ? 'Hide Timeline' : 'View Timeline'}
+                                {(() => {
+                                  const s = stagesByLead.get(lead.id) || [];
+                                  if (s.length === 0) return '';
+                                  return ` (${s.filter((x) => x.isDone).length}/${s.length})`;
+                                })()}
+                              </span>
+                            </button>
                           </div>
-                          <span className="text-[11px] font-mono uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-white border border-uploom-200 text-uploom-800 font-semibold">
-                            {lead.payoutPaid
-                              ? 'Paid'
-                              : lead.paymentReceived
-                              ? 'Client Paid · Payout Processing'
-                              : 'Payable after client payment'}
-                          </span>
-                          {lead.payoutNote && (
-                            <span className="text-xs text-uploom-800">{lead.payoutNote}</span>
+
+                          {expandedTimelineIds[lead.id] && (
+                            <div className="p-4 rounded-xl bg-[#FAFBFC] border border-gray-200/80">
+                              <ProjectTimeline
+                                leadId={lead.id}
+                                stages={stagesByLead.get(lead.id) || []}
+                                canEdit={false}
+                                onStagesChange={() => {}}
+                                compact={true}
+                              />
+                            </div>
                           )}
                         </div>
                       )}
@@ -629,7 +1096,8 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
             })}
           </div>
         )}
-      </main>
+        </>
+        )}
 
       {/* Add / Edit Lead Modal */}
       <PortalModal
@@ -951,6 +1419,6 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
         onConfirm={handleConfirmDelete}
         onCancel={() => setDeleteTarget(null)}
       />
-    </div>
+    </PortalShell>
   );
 };

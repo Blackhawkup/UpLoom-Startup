@@ -12,6 +12,7 @@ import { OnboardingView } from './OnboardingView';
 import { AdminDashboard } from './AdminDashboard';
 import { EmployeeDashboard } from './EmployeeDashboard';
 import { ManagerDashboard } from './ManagerDashboard';
+import { DeveloperDashboard } from './DeveloperDashboard';
 
 interface EmployeePortalProps {
   onBackToSite: () => void;
@@ -159,6 +160,55 @@ export const EmployeePortal: React.FC<EmployeePortalProps> = ({ onBackToSite }) 
     return (
       <ManagerDashboard
         manager={currentManager}
+        store={store}
+        onStoreChange={setStore}
+        onLogout={() => {
+          void handleLogout();
+        }}
+        onBackToSite={onBackToSite}
+      />
+    );
+  }
+
+  if (session.role === 'developer') {
+    const currentDeveloper = store.developers.find(
+      (dev) => dev.id === session.id && !dev.deletedAt
+    );
+
+    if (!currentDeveloper) {
+      return (
+        <LoginView
+          onLogin={handleLogin}
+          onBackToSite={onBackToSite}
+          modeNotice="Your developer account is inactive or could not be loaded."
+        />
+      );
+    }
+
+    if (currentDeveloper.needsOnboarding) {
+      return (
+        <OnboardingView
+          employee={currentDeveloper}
+          onLogout={() => {
+            void handleLogout();
+          }}
+          onComplete={async (payload) => {
+            const res = await sbUpdateEmployeeProfile(currentDeveloper.id, {
+              ...payload,
+              completeOnboarding: true,
+            });
+            if (!res.ok) return res.error;
+            setStore(res.store);
+            setSession({ ...session, email: res.employee.email });
+            return null;
+          }}
+        />
+      );
+    }
+
+    return (
+      <DeveloperDashboard
+        developer={currentDeveloper}
         store={store}
         onStoreChange={setStore}
         onLogout={() => {

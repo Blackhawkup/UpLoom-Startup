@@ -1,11 +1,11 @@
-export type AccountRole = 'admin' | 'manager' | 'employee';
+export type AccountRole = 'admin' | 'manager' | 'employee' | 'developer';
 
-export type EmployeeDepartment = 'Sales' | 'Management';
+export type EmployeeDepartment = 'Sales' | 'Management' | 'Development';
 
 export interface DepartmentConfig {
   id: EmployeeDepartment;
   label: string;
-  role: 'employee' | 'manager';
+  role: 'employee' | 'manager' | 'developer';
   accountLabel: string;
   summary: string;
   description: string;
@@ -18,7 +18,7 @@ export const DEPARTMENT_OPTIONS: readonly DepartmentConfig[] = [
     role: 'employee',
     accountLabel: 'Employee Account',
     summary: 'Leads & payouts',
-    description: 'Gets the Sales Employee portal to submit leads and track payouts.',
+    description: 'Gets the Sales Employee portal to submit leads, track payouts, and view project timelines.',
   },
   {
     id: 'Management',
@@ -28,6 +28,15 @@ export const DEPARTMENT_OPTIONS: readonly DepartmentConfig[] = [
     summary: 'Meeting slots & notes',
     description:
       'Gets the Manager portal to view booked interviews, open/close meeting slots (tracked with their name), and send notes to admin.',
+  },
+  {
+    id: 'Development',
+    label: 'Development',
+    role: 'developer',
+    accountLabel: 'Developer Account',
+    summary: 'Project timelines',
+    description:
+      'Gets the Developer portal to view assigned approved projects, create timeline stages, and mark stages done.',
   },
 ] as const;
 
@@ -51,7 +60,7 @@ export interface EmployeeRecord {
   id: string;
   email: string;
   passwordHash: string;
-  role: 'employee' | 'manager';
+  role: 'employee' | 'manager' | 'developer';
   department: EmployeeDepartment;
   fullName: string;
   phone: string;
@@ -60,6 +69,39 @@ export interface EmployeeRecord {
   updatedAt: string;
   deletedAt: string | null;
   purgeAt: string | null;
+}
+
+export interface ProjectStageRecord {
+  id: string;
+  leadId: string;
+  title: string;
+  description: string;
+  sortOrder: number;
+  isDone: boolean;
+  completedAt: string | null;
+  completedBy: string | null;
+  completedByName: string | null;
+  createdBy: string | null;
+  createdByName: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ProjectAssignmentRecord {
+  id: string;
+  leadId: string;
+  developerId: string;
+  assignedBy: string | null;
+  assignedAt: string;
+}
+
+export interface DeveloperProjectRecord {
+  id: string;
+  clientName: string;
+  companyName: string;
+  requirements: string;
+  approvedAt: string | null;
+  assignedAt: string;
 }
 
 export interface LeadRecord {
@@ -88,6 +130,7 @@ export interface EmployeeStoreData {
   admin: AdminAccount;
   employees: EmployeeRecord[];
   managers: EmployeeRecord[];
+  developers: EmployeeRecord[];
   leads: LeadRecord[];
 }
 

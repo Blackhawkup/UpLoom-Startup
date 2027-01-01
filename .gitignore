@@ -35,6 +35,8 @@ dom_dump.html
 *.key
 gitleaks-report.json
 supabase/.temp/
+# Confidential internal documents (never commit/push publicly)
+docs/
 # Loose root screenshots / captures
 /*.png
 /*.jpg

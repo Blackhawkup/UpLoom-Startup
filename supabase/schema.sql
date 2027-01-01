@@ -13,8 +13,8 @@ grant usage on schema private to authenticated, service_role;
 create table if not exists public.profiles (
   id uuid primary key references auth.users(id) on delete cascade,
   email text not null unique,
-  role text not null check (role in ('admin', 'manager', 'employee')) default 'employee',
-  department text not null check (department in ('Sales', 'Management')) default 'Sales',
+  role text not null check (role in ('admin', 'manager', 'employee', 'developer')) default 'employee',
+  department text not null check (department in ('Sales', 'Management', 'Development')) default 'Sales',
   full_name text not null default '',
   phone text not null default '',
   needs_onboarding boolean not null default true,
@@ -26,6 +26,7 @@ create table if not exists public.profiles (
     role = 'admin'
     or (department = 'Sales' and role = 'employee')
     or (department = 'Management' and role = 'manager')
+    or (department = 'Development' and role = 'developer')
   )
 );
 
@@ -145,6 +146,8 @@ create trigger trg_protect_profile_columns
 -- 5. Enable Row-Level Security (RLS) — single authenticated-only policy per action
 alter table public.profiles enable row level security;
 alter table public.leads enable row level security;
+revoke all on table public.profiles from public, anon;
+revoke all on table public.leads from public, anon;
 
 drop policy if exists "profiles_select_authenticated" on public.profiles;
 create policy "profiles_select_authenticated"
@@ -173,7 +176,7 @@ create policy "profiles_update_authenticated"
     private.is_admin()
     or (
       id = (select auth.uid())
-      and role in ('employee', 'manager')
+      and role in ('employee', 'manager', 'developer')
       and deleted_at is null
       and purge_at is null
     )
@@ -289,7 +292,7 @@ set search_path = public
 as $$
   select id
   from public.profiles
-  where role in ('employee', 'manager')
+  where role in ('employee', 'manager', 'developer')
     and deleted_at is not null
     and purge_at is not null
     and purge_at <= now()
@@ -478,6 +481,18 @@ begin
       set sender_name = v_display
       where sender_id = new.id
         and sender_name is distinct from v_display;
+    end if;
+
+    if to_regclass('public.project_stages') is not null then
+      update public.project_stages
+      set created_by_name = v_display
+      where created_by = new.id
+        and created_by_name is distinct from v_display;
+
+      update public.project_stages
+      set completed_by_name = v_display
+      where completed_by = new.id
+        and completed_by_name is distinct from v_display;
     end if;
   end if;
   return new;
@@ -755,4 +770,430 @@ create policy "interview_notes_delete_authenticated"
   using (
     private.is_admin()
     or (sender_id = (select auth.uid()) and is_read = false and private.is_admin_or_manager())
+  );
+
+
+-- =============================================================================
+-- 9. Approved Project Timelines & Developer Assignments
+-- Admin and assigned developers can manage stages & mark them done.
+-- Sales owners can view read-only timelines for their approved projects.
+-- Developers fetch non-financial project metadata via get_developer_projects().
+-- =============================================================================
+
+create or replace function private.is_developer()
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select exists (
+    select 1
+    from public.profiles
+    where id = (select auth.uid())
+      and role = 'developer'
+      and deleted_at is null
+  );
+$$;
+
+create or replace function private.is_lead_owner(p_lead_id uuid)
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select exists (
+    select 1
+    from public.leads l
+    join public.profiles p on p.id = l.employee_id
+    where l.id = p_lead_id
+      and l.status = 'approved'
+      and l.employee_id = (select auth.uid())
+      and p.deleted_at is null
+  );
+$$;
+
+create table if not exists public.project_assignments (
+  id uuid primary key default gen_random_uuid(),
+  lead_id uuid not null references public.leads(id) on delete cascade,
+  developer_id uuid not null references public.profiles(id) on delete cascade,
+  assigned_by uuid references public.profiles(id) on delete set null,
+  assigned_at timestamptz not null default now(),
+  constraint project_assignments_unique unique (lead_id, developer_id)
+);
+
+create index if not exists idx_project_assignments_lead_id
+  on public.project_assignments (lead_id);
+create index if not exists idx_project_assignments_developer_id
+  on public.project_assignments (developer_id);
+
+create or replace function private.is_assigned_developer(p_lead_id uuid)
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select exists (
+    select 1
+    from public.project_assignments pa
+    join public.leads l on l.id = pa.lead_id
+    join public.profiles p on p.id = pa.developer_id
+    where pa.lead_id = p_lead_id
+      and pa.developer_id = (select auth.uid())
+      and l.status = 'approved'
+      and p.role = 'developer'
+      and p.deleted_at is null
+  );
+$$;
+
+create or replace function public.validate_project_assignment()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_lead_status text;
+  v_dev_role text;
+  v_dev_deleted timestamptz;
+begin
+  select status into v_lead_status from public.leads where id = new.lead_id;
+  if v_lead_status is null then
+    raise exception 'Project lead not found';
+  end if;
+  if v_lead_status <> 'approved' then
+    raise exception 'Developers can only be assigned to approved projects';
+  end if;
+
+  select role, deleted_at into v_dev_role, v_dev_deleted from public.profiles where id = new.developer_id;
+  if v_dev_role is null or v_dev_role <> 'developer' or v_dev_deleted is not null then
+    raise exception 'Assigned user must be an active developer account';
+  end if;
+
+  if (select auth.uid()) is not null then
+    new.assigned_by := (select auth.uid());
+  end if;
+  return new;
+end;
+$$;
+
+revoke execute on function public.validate_project_assignment() from public, anon, authenticated;
+
+drop trigger if exists trg_project_assignments_validate on public.project_assignments;
+create trigger trg_project_assignments_validate
+  before insert on public.project_assignments
+  for each row execute function public.validate_project_assignment();
+
+alter table public.project_assignments enable row level security;
+revoke all on table public.project_assignments from public, anon;
+grant select, insert, delete on table public.project_assignments to authenticated;
+
+drop policy if exists "project_assignments_select_authenticated" on public.project_assignments;
+create policy "project_assignments_select_authenticated"
+  on public.project_assignments for select
+  to authenticated
+  using (
+    private.is_admin()
+    or (developer_id = (select auth.uid()) and private.is_developer())
+  );
+
+drop policy if exists "project_assignments_insert_admin" on public.project_assignments;
+create policy "project_assignments_insert_admin"
+  on public.project_assignments for insert
+  to authenticated
+  with check (private.is_admin());
+
+drop policy if exists "project_assignments_delete_admin" on public.project_assignments;
+create policy "project_assignments_delete_admin"
+  on public.project_assignments for delete
+  to authenticated
+  using (private.is_admin());
+
+create table if not exists public.project_stages (
+  id uuid primary key default gen_random_uuid(),
+  lead_id uuid not null references public.leads(id) on delete cascade,
+  title text not null check (char_length(trim(title)) between 1 and 120),
+  description text not null default '' check (char_length(description) <= 500),
+  sort_order integer not null default 0 check (sort_order >= 0),
+  is_done boolean not null default false,
+  completed_at timestamptz,
+  completed_by uuid references public.profiles(id) on delete set null,
+  completed_by_name text,
+  created_by uuid references public.profiles(id) on delete set null,
+  created_by_name text,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create index if not exists idx_project_stages_lead_order
+  on public.project_stages (lead_id, sort_order asc, created_at asc);
+
+drop trigger if exists trg_project_stages_updated_at on public.project_stages;
+create trigger trg_project_stages_updated_at
+  before update on public.project_stages
+  for each row execute function public.set_updated_at();
+
+create or replace function public.project_stages_before_insert()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_lead_status text;
+  v_uid uuid := (select auth.uid());
+  v_name text;
+begin
+  select status into v_lead_status from public.leads where id = new.lead_id;
+  if v_lead_status is null then
+    raise exception 'Project not found';
+  end if;
+  if v_lead_status <> 'approved' then
+    raise exception 'Timeline stages can only be created for approved projects';
+  end if;
+
+  new.title := trim(new.title);
+  new.description := trim(coalesce(new.description, ''));
+
+  if v_uid is not null then
+    select coalesce(nullif(trim(p.full_name), ''), p.email)
+      into v_name
+    from public.profiles p
+    where p.id = v_uid and p.deleted_at is null;
+
+    new.created_by := v_uid;
+    new.created_by_name := v_name;
+  end if;
+
+  if new.is_done then
+    new.completed_at := now();
+    new.completed_by := v_uid;
+    new.completed_by_name := v_name;
+  else
+    new.completed_at := null;
+    new.completed_by := null;
+    new.completed_by_name := null;
+  end if;
+
+  return new;
+end;
+$$;
+
+revoke execute on function public.project_stages_before_insert() from public, anon, authenticated;
+
+drop trigger if exists trg_project_stages_before_insert on public.project_stages;
+create trigger trg_project_stages_before_insert
+  before insert on public.project_stages
+  for each row execute function public.project_stages_before_insert();
+
+create or replace function public.protect_project_stage_ownership()
+returns trigger
+language plpgsql
+set search_path = public
+as $$
+begin
+  if current_user not in ('postgres', 'supabase_admin')
+     and (select auth.role()) <> 'service_role' then
+    if new.lead_id is distinct from old.lead_id
+       or new.created_by is distinct from old.created_by
+       or new.created_by_name is distinct from old.created_by_name then
+      raise exception 'Forbidden: stage ownership cannot be modified';
+    end if;
+  end if;
+  return new;
+end;
+$$;
+
+revoke execute on function public.protect_project_stage_ownership() from public, anon, authenticated;
+
+drop trigger if exists trg_project_stages_protect_ownership on public.project_stages;
+create trigger trg_project_stages_protect_ownership
+  before update on public.project_stages
+  for each row execute function public.protect_project_stage_ownership();
+
+create or replace function public.project_stages_before_update()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_uid uuid := (select auth.uid());
+  v_name text;
+begin
+  new.title := trim(new.title);
+  new.description := trim(coalesce(new.description, ''));
+
+  if new.is_done and not old.is_done then
+    if v_uid is not null then
+      select coalesce(nullif(trim(p.full_name), ''), p.email)
+        into v_name
+      from public.profiles p
+      where p.id = v_uid and p.deleted_at is null;
+    end if;
+    new.completed_at := now();
+    new.completed_by := v_uid;
+    new.completed_by_name := v_name;
+  elsif not new.is_done and old.is_done then
+    new.completed_at := null;
+    new.completed_by := null;
+    new.completed_by_name := null;
+  end if;
+
+  return new;
+end;
+$$;
+
+revoke execute on function public.project_stages_before_update() from public, anon, authenticated;
+
+drop trigger if exists trg_project_stages_before_update on public.project_stages;
+create trigger trg_project_stages_before_update
+  before update on public.project_stages
+  for each row execute function public.project_stages_before_update();
+
+alter table public.project_stages enable row level security;
+revoke all on table public.project_stages from public, anon;
+grant select, insert, update, delete on table public.project_stages to authenticated;
+
+drop policy if exists "project_stages_select_authenticated" on public.project_stages;
+create policy "project_stages_select_authenticated"
+  on public.project_stages for select
+  to authenticated
+  using (
+    private.is_admin()
+    or private.is_assigned_developer(lead_id)
+    or private.is_lead_owner(lead_id)
+  );
+
+drop policy if exists "project_stages_insert_authenticated" on public.project_stages;
+create policy "project_stages_insert_authenticated"
+  on public.project_stages for insert
+  to authenticated
+  with check (
+    private.is_admin()
+    or private.is_assigned_developer(lead_id)
+  );
+
+drop policy if exists "project_stages_update_authenticated" on public.project_stages;
+create policy "project_stages_update_authenticated"
+  on public.project_stages for update
+  to authenticated
+  using (
+    private.is_admin()
+    or private.is_assigned_developer(lead_id)
+  )
+  with check (
+    private.is_admin()
+    or private.is_assigned_developer(lead_id)
+  );
+
+drop policy if exists "project_stages_delete_authenticated" on public.project_stages;
+create policy "project_stages_delete_authenticated"
+  on public.project_stages for delete
+  to authenticated
+  using (
+    private.is_admin()
+    or private.is_assigned_developer(lead_id)
+  );
+
+create or replace function public.get_developer_projects()
+returns table (
+  id uuid,
+  client_name text,
+  company_name text,
+  requirements text,
+  approved_at timestamptz,
+  assigned_at timestamptz
+)
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select
+    l.id,
+    l.client_name,
+    l.company_name,
+    l.requirements,
+    l.reviewed_at as approved_at,
+    pa.assigned_at
+  from public.project_assignments pa
+  join public.leads l on l.id = pa.lead_id
+  where pa.developer_id = (select auth.uid())
+    and private.is_developer()
+    and l.status = 'approved'
+  order by pa.assigned_at desc;
+$$;
+
+revoke all on function public.get_developer_projects() from public, anon;
+grant execute on function public.get_developer_projects() to authenticated;
+
+
+-- =============================================================================
+-- 10. Private Storage Bucket for Internal Sales Handbook (internal-docs)
+-- Only active Admins and Sales Employees can read/download; Admin can upload.
+-- =============================================================================
+
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values (
+  'internal-docs',
+  'internal-docs',
+  false,
+  20971520,
+  array['application/pdf']
+)
+on conflict (id) do update
+set public = false,
+    file_size_limit = 20971520,
+    allowed_mime_types = array['application/pdf'];
+
+drop policy if exists "internal_docs_select_sales_or_admin" on storage.objects;
+create policy "internal_docs_select_sales_or_admin"
+  on storage.objects for select
+  to authenticated
+  using (
+    bucket_id = 'internal-docs'
+    and (
+      private.is_admin()
+      or exists (
+        select 1
+        from public.profiles p
+        where p.id = (select auth.uid())
+          and p.role = 'employee'
+          and p.deleted_at is null
+      )
+    )
+  );
+
+drop policy if exists "internal_docs_insert_admin" on storage.objects;
+create policy "internal_docs_insert_admin"
+  on storage.objects for insert
+  to authenticated
+  with check (
+    bucket_id = 'internal-docs'
+    and private.is_admin()
+  );
+
+drop policy if exists "internal_docs_update_admin" on storage.objects;
+create policy "internal_docs_update_admin"
+  on storage.objects for update
+  to authenticated
+  using (
+    bucket_id = 'internal-docs'
+    and private.is_admin()
+  )
+  with check (
+    bucket_id = 'internal-docs'
+    and private.is_admin()
+  );
+
+drop policy if exists "internal_docs_delete_admin" on storage.objects;
+create policy "internal_docs_delete_admin"
+  on storage.objects for delete
+  to authenticated
+  using (
+    bucket_id = 'internal-docs'
+    and private.is_admin()
   );

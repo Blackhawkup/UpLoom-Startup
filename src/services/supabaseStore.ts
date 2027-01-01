@@ -13,7 +13,7 @@ import { supabase } from './supabaseClient';
 interface DbProfileRow {
   id: string;
   email: string;
-  role: 'admin' | 'manager' | 'employee';
+  role: 'admin' | 'manager' | 'employee' | 'developer';
   department: EmployeeDepartment;
   full_name: string;
   phone: string;
@@ -46,11 +46,17 @@ interface DbLeadRow {
 }
 
 function mapProfile(row: DbProfileRow): EmployeeRecord {
+  const normalizedRole: EmployeeRecord['role'] =
+    row.role === 'manager'
+      ? 'manager'
+      : row.role === 'developer'
+      ? 'developer'
+      : 'employee';
   return {
     id: row.id,
     email: row.email,
     passwordHash: '',
-    role: row.role === 'manager' ? 'manager' : 'employee',
+    role: normalizedRole,
     department: row.department,
     fullName: row.full_name,
     phone: row.phone,
@@ -182,7 +188,7 @@ async function fetchAllStaff(): Promise<DbProfileRow[]> {
     const { data, error } = await client
       .from('profiles')
       .select('*')
-      .in('role', ['employee', 'manager'])
+      .in('role', ['employee', 'manager', 'developer'])
       .order('created_at', { ascending: false })
       .range(from, to);
 
@@ -262,11 +268,12 @@ export async function sbFetchStoreForUser(userId: string): Promise<{
     const [staffRows, leadRows] = await Promise.all([fetchAllStaff(), fetchAllLeads()]);
     const employees = staffRows.filter((p) => p.role === 'employee').map(mapProfile);
     const managers = staffRows.filter((p) => p.role === 'manager').map(mapProfile);
+    const developers = staffRows.filter((p) => p.role === 'developer').map(mapProfile);
 
     return {
       session,
       store: {
-        version: 2,
+        version: 3,
         admin: {
           id: row.id,
           email: row.email,
@@ -276,6 +283,7 @@ export async function sbFetchStoreForUser(userId: string): Promise<{
         },
         employees,
         managers,
+        developers,
         leads: leadRows.map(mapLead),
       },
     };
@@ -285,7 +293,7 @@ export async function sbFetchStoreForUser(userId: string): Promise<{
     return {
       session,
       store: {
-        version: 2,
+        version: 3,
         admin: {
           id: 'admin',
           email: '',
@@ -295,6 +303,27 @@ export async function sbFetchStoreForUser(userId: string): Promise<{
         },
         employees: [],
         managers: [mapProfile(row)],
+        developers: [],
+        leads: [],
+      },
+    };
+  }
+
+  if (row.role === 'developer') {
+    return {
+      session,
+      store: {
+        version: 3,
+        admin: {
+          id: 'admin',
+          email: '',
+          passwordHash: '',
+          role: 'admin',
+          fullName: 'Admin',
+        },
+        employees: [],
+        managers: [],
+        developers: [mapProfile(row)],
         leads: [],
       },
     };
@@ -305,7 +334,7 @@ export async function sbFetchStoreForUser(userId: string): Promise<{
   return {
     session,
     store: {
-      version: 2,
+      version: 3,
       admin: {
         id: 'admin',
         email: '',
@@ -315,6 +344,7 @@ export async function sbFetchStoreForUser(userId: string): Promise<{
       },
       employees: [mapProfile(row)],
       managers: [],
+      developers: [],
       leads: leadRows.map(mapLead),
     },
   };

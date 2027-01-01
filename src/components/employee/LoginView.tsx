@@ -60,7 +60,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLogin, onBackToSite, mod
               Team Management Portal
             </h1>
             <p className="text-sm text-gray-600 mt-2 max-w-sm mx-auto">
-              Sign in with your UpLoom admin, manager, or sales employee credentials to manage teams, meeting slots, and leads.
+              Sign in with your UpLoom admin, manager, developer, or sales employee credentials to manage teams, projects, meeting slots, and leads.
             </p>
           </div>
 
