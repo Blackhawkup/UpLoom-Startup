@@ -3,6 +3,7 @@ import {
   ArrowLeft,
   ArrowRight,
   Archive,
+  Activity,
   BookOpen,
   Building2,
   CheckCircle2,
@@ -44,6 +45,7 @@ import {
   EmployeeStoreData,
   LeadRecord,
   LeadStatus,
+  MAX_LEADS_PER_EMPLOYEE,
   ProjectAssignmentRecord,
   ProjectStageRecord,
   RETENTION_DAYS,
@@ -64,6 +66,8 @@ import {
   sbUploadHandbook,
 } from '../../services/handbookStore';
 import {
+  sbAdminDeleteEmployeeDrafts,
+  sbAdminDeleteLead,
   sbApproveLead,
   sbArchiveOrRestoreEmployee,
   sbCreateEmployee,
@@ -112,6 +116,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     return 'overview';
   });
   const [selectedEmployeeId, setSelectedEmployeeId] = useState<string | null>(null);
+  const [employeeDetailTab, setEmployeeDetailTab] = useState<
+    'all' | 'drafts' | 'approved' | 'activity'
+  >('all');
+  const [leadSort, setLeadSort] = useState<'updated' | 'created' | 'oldest' | 'status'>('updated');
   const [employeeSearch, setEmployeeSearch] = useState('');
   const [leadFilter, setLeadFilter] = useState<'all' | LeadStatus>('all');
   const [leadSearch, setLeadSearch] = useState('');
@@ -147,6 +155,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   // Confirm dialogs
   const [removeEmpTarget, setRemoveEmpTarget] = useState<EmployeeRecord | null>(null);
   const [purgeEmpTarget, setPurgeEmpTarget] = useState<EmployeeRecord | null>(null);
+  const [deleteLeadTarget, setDeleteLeadTarget] = useState<LeadRecord | null>(null);
+  const [clearDraftsTarget, setClearDraftsTarget] = useState<EmployeeRecord | null>(null);
   const [actionBusy, setActionBusy] = useState(false);
   const [managerSearch, setManagerSearch] = useState('');
   const [developerSearch, setDeveloperSearch] = useState('');
@@ -366,21 +376,204 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
   const selectedEmployee = selectedEmployeeId ? employeeMap.get(selectedEmployeeId) || null : null;
 
+  const openEmployeeDetail = (
+    empId: string,
+    tab: 'all' | 'drafts' | 'approved' | 'activity' = 'all',
+    filter: 'all' | LeadStatus = 'all'
+  ) => {
+    setSelectedEmployeeId(empId);
+    setEmployeeDetailTab(tab);
+    setLeadFilter(filter);
+    setLeadSearch('');
+    setLeadSort('updated');
+  };
+
+  const selectedEmployeeAllLeads = useMemo(() => {
+    if (!selectedEmployee) return [];
+    return store.leads.filter((l) => l.employeeId === selectedEmployee.id);
+  }, [selectedEmployee, store.leads]);
+
+  const selectedEmployeeDrafts = useMemo(
+    () =>
+      selectedEmployeeAllLeads
+        .filter((l) => l.status === 'draft')
+        .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
+    [selectedEmployeeAllLeads]
+  );
+
+  const selectedEmployeeApproved = useMemo(
+    () =>
+      selectedEmployeeAllLeads
+        .filter((l) => l.status === 'approved')
+        .sort((a, b) => (b.reviewedAt || b.updatedAt).localeCompare(a.reviewedAt || a.updatedAt)),
+    [selectedEmployeeAllLeads]
+  );
+
   const selectedEmployeeLeads = useMemo(() => {
     if (!selectedEmployee) return [];
-    const base = store.leads.filter((l) => l.employeeId === selectedEmployee.id);
-    const byStatus = leadFilter === 'all' ? base : base.filter((l) => l.status === leadFilter);
+    const byStatus =
+      leadFilter === 'all'
+        ? selectedEmployeeAllLeads
+        : selectedEmployeeAllLeads.filter((l) => l.status === leadFilter);
     const q = leadSearch.trim().toLowerCase();
-    if (!q) return byStatus;
-    return byStatus.filter(
-      (l) =>
-        l.clientName.toLowerCase().includes(q) ||
-        l.companyName.toLowerCase().includes(q) ||
-        l.email.toLowerCase().includes(q) ||
-        l.phone.toLowerCase().includes(q) ||
-        l.requirements.toLowerCase().includes(q)
-    );
-  }, [selectedEmployee, store.leads, leadFilter, leadSearch]);
+    const filtered = !q
+      ? byStatus
+      : byStatus.filter(
+          (l) =>
+            l.clientName.toLowerCase().includes(q) ||
+            l.companyName.toLowerCase().includes(q) ||
+            l.email.toLowerCase().includes(q) ||
+            l.phone.toLowerCase().includes(q) ||
+            l.requirements.toLowerCase().includes(q) ||
+            l.payoutNote.toLowerCase().includes(q) ||
+            l.rejectionReason.toLowerCase().includes(q)
+        );
+    const statusOrder: Record<LeadStatus, number> = {
+      pending: 0,
+      draft: 1,
+      approved: 2,
+      rejected: 3,
+    };
+    return [...filtered].sort((a, b) => {
+      if (leadSort === 'created') return b.createdAt.localeCompare(a.createdAt);
+      if (leadSort === 'oldest') return a.createdAt.localeCompare(b.createdAt);
+      if (leadSort === 'status') {
+        const diff = statusOrder[a.status] - statusOrder[b.status];
+        return diff !== 0 ? diff : b.updatedAt.localeCompare(a.updatedAt);
+      }
+      return b.updatedAt.localeCompare(a.updatedAt);
+    });
+  }, [selectedEmployee, selectedEmployeeAllLeads, leadFilter, leadSearch, leadSort]);
+
+  const selectedEmployeeActivity = useMemo(() => {
+    if (!selectedEmployee) return [];
+    type ActivityEvent = {
+      id: string;
+      timestamp: string;
+      type: 'account' | 'profile' | 'draft' | 'submitted' | 'approved' | 'rejected' | 'stage';
+      title: string;
+      detail: string;
+      leadId?: string;
+    };
+    const events: ActivityEvent[] = [
+      {
+        id: `acc-${selectedEmployee.id}`,
+        timestamp: selectedEmployee.createdAt,
+        type: 'account',
+        title: 'Account created',
+        detail: `${selectedEmployee.department} account provisioned for ${selectedEmployee.email}.`,
+      },
+    ];
+    if (
+      Math.abs(
+        new Date(selectedEmployee.updatedAt).getTime() -
+          new Date(selectedEmployee.createdAt).getTime()
+      ) > 1000
+    ) {
+      events.push({
+        id: `prof-${selectedEmployee.id}`,
+        timestamp: selectedEmployee.updatedAt,
+        type: 'profile',
+        title: selectedEmployee.needsOnboarding
+          ? 'Profile updated'
+          : 'Profile & onboarding saved',
+        detail: `${selectedEmployee.fullName || 'Name pending'} · ${
+          selectedEmployee.phone || 'No phone'
+        }`,
+      });
+    }
+
+    for (const lead of selectedEmployeeAllLeads) {
+      const label = lead.clientName || lead.companyName || 'Untitled Lead';
+      const contactInfo =
+        [lead.email, lead.phone].filter(Boolean).join(' · ') || 'No contact info';
+
+      events.push({
+        id: `create-${lead.id}`,
+        timestamp: lead.createdAt,
+        type: 'draft',
+        title: `Created lead "${label}"`,
+        detail: `${lead.companyName && lead.clientName ? `${lead.companyName} · ` : ''}${contactInfo}`,
+        leadId: lead.id,
+      });
+
+      if (
+        lead.status === 'draft' &&
+        Math.abs(new Date(lead.updatedAt).getTime() - new Date(lead.createdAt).getTime()) > 1000
+      ) {
+        events.push({
+          id: `edit-${lead.id}`,
+          timestamp: lead.updatedAt,
+          type: 'draft',
+          title: `Updated draft "${label}"`,
+          detail: lead.requirements
+            ? lead.requirements.slice(0, 120) + (lead.requirements.length > 120 ? '…' : '')
+            : contactInfo,
+          leadId: lead.id,
+        });
+      }
+
+      if (lead.submittedAt) {
+        events.push({
+          id: `sub-${lead.id}`,
+          timestamp: lead.submittedAt,
+          type: 'submitted',
+          title: `Submitted "${label}" for approval`,
+          detail: `${contactInfo}${lead.estimatedValue ? ` · Est: ${lead.estimatedValue}` : ''}`,
+          leadId: lead.id,
+        });
+      }
+
+      if (lead.status === 'approved' && lead.reviewedAt) {
+        events.push({
+          id: `app-${lead.id}`,
+          timestamp: lead.reviewedAt,
+          type: 'approved',
+          title: `Approved "${label}"`,
+          detail:
+            lead.payoutAmount !== null
+              ? `Payout set to ${formatINR(lead.payoutAmount)}${
+                  lead.payoutPaid
+                    ? ' (Paid)'
+                    : lead.paymentReceived
+                    ? ' (Client paid)'
+                    : ''
+                }`
+              : 'Payout amount not set yet',
+          leadId: lead.id,
+        });
+      }
+
+      if (lead.status === 'rejected' && lead.reviewedAt) {
+        events.push({
+          id: `rej-${lead.id}`,
+          timestamp: lead.reviewedAt,
+          type: 'rejected',
+          title: `Rejected "${label}"`,
+          detail: lead.rejectionReason || 'No reason provided.',
+          leadId: lead.id,
+        });
+      }
+
+      if (lead.status === 'approved') {
+        const stages = stagesByLead.get(lead.id) || [];
+        for (const st of stages) {
+          if (st.isDone && st.completedAt) {
+            events.push({
+              id: `stage-${st.id}`,
+              timestamp: st.completedAt,
+              type: 'stage',
+              title: `Project stage done: ${st.title}`,
+              detail: `${label}${st.completedByName ? ` · Completed by ${st.completedByName}` : ''}`,
+              leadId: lead.id,
+            });
+          }
+        }
+      }
+    }
+
+    return events.sort((a, b) => b.timestamp.localeCompare(a.timestamp));
+  }, [selectedEmployee, selectedEmployeeAllLeads, stagesByLead]);
 
   const allLeadsFiltered = useMemo(() => {
     const base = store.leads.filter((l) => activeEmployeeIds.has(l.employeeId));
@@ -586,6 +779,48 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     }
   };
 
+  const handleDeleteLead = async () => {
+    if (!deleteLeadTarget || actionBusy) return;
+    setActionBusy(true);
+    try {
+      const res = await sbAdminDeleteLead(deleteLeadTarget.id);
+      if (!res.ok) {
+        showToast(res.error);
+        setDeleteLeadTarget(null);
+        return;
+      }
+      onStoreChange(res.store);
+      showToast(
+        `Deleted "${deleteLeadTarget.clientName || deleteLeadTarget.companyName || 'Untitled Lead'}".`
+      );
+      setDeleteLeadTarget(null);
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
+  const handleClearEmployeeDrafts = async () => {
+    if (!clearDraftsTarget || actionBusy) return;
+    setActionBusy(true);
+    try {
+      const res = await sbAdminDeleteEmployeeDrafts(clearDraftsTarget.id);
+      if (!res.ok) {
+        showToast(res.error);
+        setClearDraftsTarget(null);
+        return;
+      }
+      onStoreChange(res.store);
+      showToast(
+        `Cleared ${res.deletedCount} draft${res.deletedCount === 1 ? '' : 's'} for ${
+          clearDraftsTarget.fullName || clearDraftsTarget.email
+        }.`
+      );
+      setClearDraftsTarget(null);
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
   const openPendingQueue = () => {
     setSelectedEmployeeId(null);
     setActiveTab('pending');
@@ -649,6 +884,17 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const renderLeadCard = (lead: LeadRecord, showEmployee: boolean) => {
     const emp = employeeMap.get(lead.employeeId);
     const title = lead.clientName || lead.companyName || 'Untitled Lead';
+    const leadStages = lead.status === 'approved' ? stagesByLead.get(lead.id) || [] : [];
+    const leadDevs =
+      lead.status === 'approved'
+        ? (assignmentsByLead.get(lead.id) || [])
+            .map((a) => developerMap.get(a.developerId))
+            .filter(Boolean)
+            .map((d) => d!.fullName || d!.email)
+        : [];
+    const isIncompleteDraft =
+      lead.status === 'draft' && !lead.email.trim() && !lead.phone.trim();
+
     return (
       <div
         key={lead.id}
@@ -665,6 +911,16 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   <span>{lead.companyName}</span>
                 </span>
               )}
+              {isIncompleteDraft && (
+                <span className="font-mono text-[10px] font-semibold uppercase tracking-wider px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200">
+                  Missing contact info
+                </span>
+              )}
+              {lead.status === 'draft' && !isIncompleteDraft && (
+                <span className="font-mono text-[10px] font-semibold uppercase tracking-wider px-2 py-0.5 rounded-full bg-gray-100 text-gray-700 border border-gray-200">
+                  Ready to submit
+                </span>
+              )}
             </div>
 
             {showEmployee && emp && (
@@ -674,11 +930,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 </span>
                 <button
                   type="button"
-                  onClick={() => {
-                    setSelectedEmployeeId(emp.id);
-                    setLeadFilter('all');
-                    setLeadSearch('');
-                  }}
+                  onClick={() => openEmployeeDetail(emp.id)}
                   className="font-semibold text-uploom-700 hover:text-uploom-800 hover:underline"
                 >
                   {emp.fullName || emp.email}
@@ -723,11 +975,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               )}
             </div>
 
-            {lead.requirements && (
+            {lead.requirements ? (
               <p className="text-sm text-gray-600 leading-relaxed whitespace-pre-line bg-[#FAFBFC] border border-gray-100 rounded-xl p-3">
                 {lead.requirements}
               </p>
-            )}
+            ) : lead.status === 'draft' ? (
+              <p className="text-xs italic text-gray-400">No requirements or notes saved yet.</p>
+            ) : null}
 
             {lead.status === 'approved' && (
               <div className="flex flex-wrap items-center gap-3 p-3 rounded-xl bg-uploom-50/60 border border-uploom-200/70">
@@ -746,6 +1000,16 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     ? 'Client Paid · Ready to Pay'
                     : 'After Client Payment'}
                 </span>
+                {leadStages.length > 0 && (
+                  <span className="text-[11px] font-mono px-2 py-0.5 rounded-full bg-white border border-gray-200 text-gray-700">
+                    Stages: {leadStages.filter((s) => s.isDone).length}/{leadStages.length} done
+                  </span>
+                )}
+                {leadDevs.length > 0 && (
+                  <span className="text-[11px] text-sky-800 bg-sky-50 border border-sky-200 px-2 py-0.5 rounded-full font-medium">
+                    Dev: {leadDevs.join(', ')}
+                  </span>
+                )}
                 {lead.payoutNote && (
                   <span className="text-xs text-uploom-800/90">Note: {lead.payoutNote}</span>
                 )}
@@ -757,10 +1021,34 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 <strong>Rejection reason:</strong> {lead.rejectionReason}
               </div>
             )}
+
+            {/* Stored timestamps metadata */}
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] font-mono text-gray-400 pt-1">
+              <span>Created {formatDateTime(lead.createdAt)}</span>
+              {Math.abs(new Date(lead.updatedAt).getTime() - new Date(lead.createdAt).getTime()) >
+                1000 && (
+                <>
+                  <span className="text-gray-300">•</span>
+                  <span>Updated {formatDateTime(lead.updatedAt)}</span>
+                </>
+              )}
+              {lead.submittedAt && (
+                <>
+                  <span className="text-gray-300">•</span>
+                  <span>Submitted {formatDateTime(lead.submittedAt)}</span>
+                </>
+              )}
+              {lead.reviewedAt && (
+                <>
+                  <span className="text-gray-300">•</span>
+                  <span>Reviewed {formatDateTime(lead.reviewedAt)}</span>
+                </>
+              )}
+            </div>
           </div>
 
           {/* Right Actions */}
-          <div className="flex flex-row lg:flex-col items-center lg:items-end gap-2 shrink-0">
+          <div className="flex flex-row flex-wrap lg:flex-col items-center lg:items-end gap-2 shrink-0">
             {lead.status === 'pending' && (
               <>
                 <button
@@ -795,11 +1083,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   <ListChecks className="w-4 h-4" />
                   <span>
                     Timeline
-                    {(() => {
-                      const s = stagesByLead.get(lead.id) || [];
-                      if (s.length === 0) return '';
-                      return ` (${s.filter((x) => x.isDone).length}/${s.length})`;
-                    })()}
+                    {leadStages.length > 0
+                      ? ` (${leadStages.filter((x) => x.isDone).length}/${leadStages.length})`
+                      : ''}
                   </span>
                 </button>
                 {!emp?.deletedAt && (
@@ -826,10 +1112,16 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               </button>
             )}
 
-            {!showEmployee && (
-              <span className="text-[11px] font-mono text-gray-400">
-                {lead.submittedAt ? formatDate(lead.submittedAt) : `Draft · ${formatDate(lead.createdAt)}`}
-              </span>
+            {lead.status !== 'approved' && (
+              <button
+                type="button"
+                onClick={() => setDeleteLeadTarget(lead)}
+                className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-medium text-rose-700 bg-white hover:bg-rose-50 border border-gray-200 hover:border-rose-200 rounded-lg transition-colors"
+                title="Delete stored lead"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>Delete</span>
+              </button>
             )}
           </div>
         </div>
@@ -1028,7 +1320,22 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       )}
 
         {/* Selected Employee Detail View */}
-        {selectedEmployee ? (
+        {selectedEmployee ? (() => {
+          const empStats = computeEmployeeStats(selectedEmployeeAllLeads);
+          const quotaPct = Math.min(
+            100,
+            Math.round((empStats.totalLeads / MAX_LEADS_PER_EMPLOYEE) * 100)
+          );
+          const lastLeadTs = selectedEmployeeAllLeads.reduce<string | null>(
+            (latest, l) => (!latest || l.updatedAt > latest ? l.updatedAt : latest),
+            null
+          );
+          const lastActivityTs =
+            lastLeadTs && lastLeadTs > selectedEmployee.updatedAt
+              ? lastLeadTs
+              : selectedEmployee.updatedAt;
+
+          return (
           <section className="space-y-5">
             <button
               type="button"
@@ -1040,7 +1347,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               className="inline-flex items-center gap-2 text-sm font-semibold text-gray-600 hover:text-uploom-700 transition-colors"
             >
               <ArrowLeft className="w-4 h-4" />
-              <span>Back to {selectedEmployee.deletedAt ? 'Archived Employees' : 'All Employees'}</span>
+              <span>Back to {selectedEmployee.deletedAt ? 'Archived Accounts' : 'Sales Team'}</span>
             </button>
 
             <div className="bg-white border border-gray-200/90 rounded-2xl p-5 sm:p-6 shadow-card">
@@ -1069,17 +1376,34 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       )}
                     </div>
                     <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-gray-600 mt-1.5">
-                      <span className="inline-flex items-center gap-1.5">
+                      <a
+                        href={sanitizeMailtoHref(selectedEmployee.email)}
+                        className="inline-flex items-center gap-1.5 hover:text-uploom-700 transition-colors"
+                      >
                         <Mail className="w-3.5 h-3.5 text-gray-400" />
                         <span>{selectedEmployee.email}</span>
-                      </span>
-                      <span className="inline-flex items-center gap-1.5">
-                        <Phone className="w-3.5 h-3.5 text-gray-400" />
-                        <span>{selectedEmployee.phone || 'Not provided yet'}</span>
-                      </span>
+                      </a>
+                      {selectedEmployee.phone ? (
+                        <a
+                          href={sanitizeTelHref(selectedEmployee.phone)}
+                          className="inline-flex items-center gap-1.5 hover:text-uploom-700 transition-colors"
+                        >
+                          <Phone className="w-3.5 h-3.5 text-gray-400" />
+                          <span>{selectedEmployee.phone}</span>
+                        </a>
+                      ) : (
+                        <span className="inline-flex items-center gap-1.5 text-gray-400">
+                          <Phone className="w-3.5 h-3.5" />
+                          <span>Not provided yet</span>
+                        </span>
+                      )}
                       <span className="inline-flex items-center gap-1.5 text-xs font-mono text-gray-400">
                         <Calendar className="w-3.5 h-3.5" />
                         <span>Joined {formatDate(selectedEmployee.createdAt)}</span>
+                      </span>
+                      <span className="inline-flex items-center gap-1.5 text-xs font-mono text-gray-400">
+                        <Clock className="w-3.5 h-3.5" />
+                        <span>Last activity {formatDateTime(lastActivityTs)}</span>
                       </span>
                     </div>
                   </div>
@@ -1118,113 +1442,414 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 </div>
               </div>
 
-              {/* Employee Dashboard Stats */}
-              {(() => {
-                const empLeads = store.leads.filter((l) => l.employeeId === selectedEmployee.id);
-                const stats = computeEmployeeStats(empLeads);
-                return (
-                  <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 pt-5">
-                    <div className="p-3.5 rounded-xl bg-[#FAFBFC] border border-gray-100">
-                      <p className="font-mono text-[10px] uppercase text-gray-500 font-semibold">
-                        Total Leads
-                      </p>
-                      <p className="text-xl font-bold font-mono text-gray-950 mt-1">
-                        {stats.totalLeads}
-                      </p>
-                    </div>
-                    <div className="p-3.5 rounded-xl bg-[#FAFBFC] border border-gray-100">
-                      <p className="font-mono text-[10px] uppercase text-gray-500 font-semibold">
-                        Drafts
-                      </p>
-                      <p className="text-xl font-bold font-mono text-gray-700 mt-1">
-                        {stats.draftLeads}
-                      </p>
-                    </div>
-                    <div className="p-3.5 rounded-xl bg-amber-50/60 border border-amber-200/60">
-                      <p className="font-mono text-[10px] uppercase text-amber-800 font-semibold">
-                        Pending
-                      </p>
-                      <p className="text-xl font-bold font-mono text-amber-800 mt-1">
-                        {stats.pendingLeads}
-                      </p>
-                    </div>
-                    <div className="p-3.5 rounded-xl bg-uploom-50/60 border border-uploom-200/70">
-                      <p className="font-mono text-[10px] uppercase text-uploom-800 font-semibold">
-                        Approved
-                      </p>
-                      <p className="text-xl font-bold font-mono text-uploom-800 mt-1">
-                        {stats.approvedLeads}
-                      </p>
-                    </div>
-                    <div className="p-3.5 rounded-xl bg-rose-50/60 border border-rose-200/60">
-                      <p className="font-mono text-[10px] uppercase text-rose-700 font-semibold">
-                        Rejected
-                      </p>
-                      <p className="text-xl font-bold font-mono text-rose-700 mt-1">
-                        {stats.rejectedLeads}
-                      </p>
-                    </div>
-                    <div className="p-3.5 rounded-xl bg-slate-950 text-white">
-                      <p className="font-mono text-[10px] uppercase text-uploom-300 font-semibold">
-                        Payable Total
-                      </p>
-                      <p className="text-xl font-bold font-mono mt-1">
-                        {formatINR(stats.totalPayable)}
-                      </p>
-                      <p className="text-[10px] text-gray-400 font-mono mt-0.5">
-                        Paid: {formatINR(stats.paidAmount)}
-                      </p>
-                    </div>
+              {/* Storage Quota Bar */}
+              <div className="pt-4 pb-4 border-b border-gray-100 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <span className="font-mono uppercase tracking-wider font-semibold text-gray-600">
+                    Stored Lead Quota
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <span
+                      className={`font-mono font-bold ${
+                        empStats.totalLeads >= MAX_LEADS_PER_EMPLOYEE
+                          ? 'text-rose-700'
+                          : empStats.totalLeads >= Math.floor(MAX_LEADS_PER_EMPLOYEE * 0.8)
+                          ? 'text-amber-700'
+                          : 'text-gray-900'
+                      }`}
+                    >
+                      {empStats.totalLeads} / {MAX_LEADS_PER_EMPLOYEE}
+                    </span>
+                    <span className="text-gray-400">
+                      ({Math.max(0, MAX_LEADS_PER_EMPLOYEE - empStats.totalLeads)} slots left)
+                    </span>
                   </div>
-                );
-              })()}
+                </div>
+                <div className="h-2 bg-gray-100 rounded-full overflow-hidden">
+                  <div
+                    className={`h-full rounded-full transition-all ${
+                      empStats.totalLeads >= MAX_LEADS_PER_EMPLOYEE
+                        ? 'bg-rose-500'
+                        : empStats.totalLeads >= Math.floor(MAX_LEADS_PER_EMPLOYEE * 0.8)
+                        ? 'bg-amber-500'
+                        : 'bg-uploom-500'
+                    }`}
+                    style={{ width: `${quotaPct}%` }}
+                  />
+                </div>
+                <p className="text-[11px] text-gray-500">
+                  Enforced at database level: {empStats.draftLeads} drafts · {empStats.pendingLeads} pending · {empStats.approvedLeads} approved · {empStats.rejectedLeads} rejected.
+                </p>
+              </div>
+
+              {/* Employee Dashboard Stats (clickable filters) */}
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 pt-4">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEmployeeDetailTab('all');
+                    setLeadFilter('all');
+                  }}
+                  className="text-left p-3.5 rounded-xl bg-[#FAFBFC] hover:bg-gray-100/80 border border-gray-100 transition-colors"
+                >
+                  <p className="font-mono text-[10px] uppercase text-gray-500 font-semibold">
+                    Total Stored
+                  </p>
+                  <p className="text-xl font-bold font-mono text-gray-950 mt-1">
+                    {empStats.totalLeads}
+                  </p>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setEmployeeDetailTab('drafts')}
+                  className="text-left p-3.5 rounded-xl bg-[#FAFBFC] hover:bg-gray-100/80 border border-gray-200/70 transition-colors"
+                >
+                  <p className="font-mono text-[10px] uppercase text-gray-600 font-semibold">
+                    Drafts
+                  </p>
+                  <p className="text-xl font-bold font-mono text-gray-800 mt-1">
+                    {empStats.draftLeads}
+                  </p>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEmployeeDetailTab('all');
+                    setLeadFilter('pending');
+                  }}
+                  className="text-left p-3.5 rounded-xl bg-amber-50/60 hover:bg-amber-50 border border-amber-200/60 transition-colors"
+                >
+                  <p className="font-mono text-[10px] uppercase text-amber-800 font-semibold">
+                    Pending
+                  </p>
+                  <p className="text-xl font-bold font-mono text-amber-800 mt-1">
+                    {empStats.pendingLeads}
+                  </p>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setEmployeeDetailTab('approved')}
+                  className="text-left p-3.5 rounded-xl bg-uploom-50/60 hover:bg-uploom-50 border border-uploom-200/70 transition-colors"
+                >
+                  <p className="font-mono text-[10px] uppercase text-uploom-800 font-semibold">
+                    Approved
+                  </p>
+                  <p className="text-xl font-bold font-mono text-uploom-800 mt-1">
+                    {empStats.approvedLeads}
+                  </p>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEmployeeDetailTab('all');
+                    setLeadFilter('rejected');
+                  }}
+                  className="text-left p-3.5 rounded-xl bg-rose-50/60 hover:bg-rose-50 border border-rose-200/60 transition-colors"
+                >
+                  <p className="font-mono text-[10px] uppercase text-rose-700 font-semibold">
+                    Rejected
+                  </p>
+                  <p className="text-xl font-bold font-mono text-rose-700 mt-1">
+                    {empStats.rejectedLeads}
+                  </p>
+                </button>
+                <div className="p-3.5 rounded-xl bg-slate-950 text-white">
+                  <p className="font-mono text-[10px] uppercase text-uploom-300 font-semibold">
+                    Payable Total
+                  </p>
+                  <p className="text-xl font-bold font-mono mt-1">
+                    {formatINR(empStats.totalPayable)}
+                  </p>
+                  <p className="text-[10px] text-gray-400 font-mono mt-0.5">
+                    Paid: {formatINR(empStats.paidAmount)}
+                  </p>
+                </div>
+              </div>
             </div>
 
-            {/* Filter employee leads */}
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div className="flex flex-wrap items-center gap-1.5">
-                {(['all', 'pending', 'approved', 'rejected', 'draft'] as const).map((status) => (
+            {/* Sub-tabs for everything this sales person has stored & done */}
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-2">
+                {(
+                  [
+                    { id: 'all', label: 'All Stored Leads', count: empStats.totalLeads },
+                    { id: 'drafts', label: 'Drafts', count: empStats.draftLeads },
+                    { id: 'approved', label: 'Approved Projects', count: empStats.approvedLeads },
+                    { id: 'activity', label: 'Activity Log', count: selectedEmployeeActivity.length },
+                  ] as const
+                ).map((tab) => (
                   <button
-                    key={status}
+                    key={tab.id}
                     type="button"
-                    onClick={() => setLeadFilter(status)}
-                    className={`px-3 py-1.5 text-xs font-semibold rounded-full capitalize transition-colors ${
-                      leadFilter === status
-                        ? 'bg-slate-950 text-white'
-                        : 'bg-white text-gray-600 border border-gray-200 hover:bg-gray-50'
+                    onClick={() => setEmployeeDetailTab(tab.id)}
+                    className={`inline-flex items-center gap-2 px-4 py-2 text-xs sm:text-sm font-semibold rounded-xl border transition-colors ${
+                      employeeDetailTab === tab.id
+                        ? 'bg-slate-950 border-slate-950 text-white'
+                        : 'bg-white border-gray-200 text-gray-700 hover:bg-gray-50'
                     }`}
                   >
-                    {status}
+                    <span>{tab.label}</span>
+                    <span
+                      className={`px-1.5 py-0.5 rounded-full font-mono text-[10px] font-bold ${
+                        employeeDetailTab === tab.id
+                          ? 'bg-white/20 text-white'
+                          : 'bg-gray-100 text-gray-600'
+                      }`}
+                    >
+                      {tab.count}
+                    </span>
                   </button>
                 ))}
               </div>
-              <div className="relative w-full sm:w-64">
-                <Search className="w-4 h-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                <input
-                  type="text"
-                  value={leadSearch}
-                  onChange={(e) => setLeadSearch(e.target.value)}
-                  placeholder="Search this employee's leads..."
-                  className="w-full pl-9 pr-3 py-2 text-sm bg-white border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-uploom-500/30 focus:border-uploom-500"
-                />
-              </div>
+
+              {empStats.draftLeads > 0 &&
+                (employeeDetailTab === 'all' || employeeDetailTab === 'drafts') && (
+                  <button
+                    type="button"
+                    disabled={actionBusy}
+                    onClick={() => setClearDraftsTarget(selectedEmployee)}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 rounded-xl transition-colors"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>Clear All Drafts ({empStats.draftLeads})</span>
+                  </button>
+                )}
             </div>
 
-            <div className="space-y-3">
-              {selectedEmployeeLeads.length === 0 ? (
-                <div className="bg-white border border-dashed border-gray-300 rounded-2xl p-10 text-center">
-                  <FileText className="w-8 h-8 text-gray-300 mx-auto mb-2" />
-                  <p className="text-sm font-medium text-gray-700">No leads match this filter.</p>
-                  <p className="text-xs text-gray-500 mt-1">
-                    Leads added by this employee will appear here automatically.
-                  </p>
+            {/* Sub-tab: All Stored Leads */}
+            {employeeDetailTab === 'all' && (
+              <div className="space-y-4">
+                <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {(
+                      [
+                        { id: 'all', label: 'All', count: empStats.totalLeads },
+                        { id: 'draft', label: 'Drafts', count: empStats.draftLeads },
+                        { id: 'pending', label: 'Pending', count: empStats.pendingLeads },
+                        { id: 'approved', label: 'Approved', count: empStats.approvedLeads },
+                        { id: 'rejected', label: 'Rejected', count: empStats.rejectedLeads },
+                      ] as const
+                    ).map((s) => (
+                      <button
+                        key={s.id}
+                        type="button"
+                        onClick={() => setLeadFilter(s.id)}
+                        className={`px-3 py-1.5 text-xs font-semibold rounded-full transition-colors ${
+                          leadFilter === s.id
+                            ? 'bg-slate-950 text-white'
+                            : 'bg-white text-gray-600 border border-gray-200 hover:bg-gray-50'
+                        }`}
+                      >
+                        {s.label} ({s.count})
+                      </button>
+                    ))}
+                  </div>
+                  <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                    <div className="relative">
+                      <select
+                        value={leadSort}
+                        onChange={(e) =>
+                          setLeadSort(
+                            e.target.value as 'updated' | 'created' | 'oldest' | 'status'
+                          )
+                        }
+                        aria-label="Sort leads"
+                        className="w-full sm:w-auto appearance-none pl-3 pr-8 py-2 text-xs font-semibold bg-white border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-uploom-500/30 focus:border-uploom-500 cursor-pointer"
+                      >
+                        <option value="updated">Sort: Recently Updated</option>
+                        <option value="created">Sort: Newest Created</option>
+                        <option value="oldest">Sort: Oldest First</option>
+                        <option value="status">Sort: Status</option>
+                      </select>
+                      <ChevronDown className="w-3.5 h-3.5 text-gray-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    </div>
+                    <div className="relative w-full sm:w-64">
+                      <Search className="w-4 h-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                      <input
+                        type="text"
+                        value={leadSearch}
+                        onChange={(e) => setLeadSearch(e.target.value)}
+                        placeholder="Search leads, notes, contact..."
+                        className="w-full pl-9 pr-3 py-2 text-sm bg-white border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-uploom-500/30 focus:border-uploom-500"
+                      />
+                    </div>
+                  </div>
                 </div>
-              ) : (
-                selectedEmployeeLeads.map((lead) => renderLeadCard(lead, false))
-              )}
-            </div>
+
+                <div className="space-y-3">
+                  {selectedEmployeeLeads.length === 0 ? (
+                    <div className="bg-white border border-dashed border-gray-300 rounded-2xl p-10 text-center">
+                      <FileText className="w-8 h-8 text-gray-300 mx-auto mb-2" />
+                      <p className="text-sm font-medium text-gray-700">
+                        No stored leads match this filter.
+                      </p>
+                      <p className="text-xs text-gray-500 mt-1">
+                        Every draft, pending, approved, and rejected lead saved by this person appears here.
+                      </p>
+                    </div>
+                  ) : (
+                    selectedEmployeeLeads.map((lead) => renderLeadCard(lead, false))
+                  )}
+                </div>
+              </div>
+            )}
+
+            {/* Sub-tab: Drafts Only */}
+            {employeeDetailTab === 'drafts' && (
+              <div className="space-y-3">
+                <div className="p-3.5 rounded-xl bg-gray-50 border border-gray-200/80 text-xs text-gray-600">
+                  These are unsubmitted drafts stored by{' '}
+                  <strong className="text-gray-900">
+                    {selectedEmployee.fullName || selectedEmployee.email}
+                  </strong>
+                  . Drafts count toward their {MAX_LEADS_PER_EMPLOYEE}-lead storage limit and can be deleted anytime if they are clutter or spam.
+                </div>
+                {selectedEmployeeDrafts.length === 0 ? (
+                  <div className="bg-white border border-dashed border-gray-300 rounded-2xl p-10 text-center">
+                    <FileText className="w-8 h-8 text-gray-300 mx-auto mb-2" />
+                    <p className="text-sm font-medium text-gray-700">No drafts stored right now.</p>
+                  </div>
+                ) : (
+                  selectedEmployeeDrafts.map((lead) => renderLeadCard(lead, false))
+                )}
+              </div>
+            )}
+
+            {/* Sub-tab: Approved Projects & Timelines */}
+            {employeeDetailTab === 'approved' && (
+              <div className="space-y-4">
+                {selectedEmployeeApproved.length === 0 ? (
+                  <div className="bg-white border border-dashed border-gray-300 rounded-2xl p-10 text-center">
+                    <FolderKanban className="w-8 h-8 text-gray-300 mx-auto mb-2" />
+                    <p className="text-sm font-medium text-gray-700">
+                      No approved projects yet for this sales member.
+                    </p>
+                  </div>
+                ) : (
+                  selectedEmployeeApproved.map((project) => {
+                    const projectStageList = stagesByLead.get(project.id) || [];
+                    const assignedDevs = (assignmentsByLead.get(project.id) || [])
+                      .map((a) => developerMap.get(a.developerId))
+                      .filter(Boolean) as EmployeeRecord[];
+                    const title = project.clientName || project.companyName || 'Untitled Project';
+                    return (
+                      <div
+                        key={project.id}
+                        className="bg-white border border-gray-200/90 rounded-2xl shadow-subtle overflow-hidden"
+                      >
+                        <div className="p-5 border-b border-gray-100 bg-[#FAFBFC]/60 flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+                          <div className="space-y-1.5 min-w-0">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <h4 className="text-base font-bold text-gray-950">{title}</h4>
+                              <LeadStatusBadge status="approved" />
+                              {project.companyName && project.clientName && (
+                                <span className="inline-flex items-center gap-1 text-xs text-gray-500">
+                                  <Building2 className="w-3.5 h-3.5" />
+                                  <span>{project.companyName}</span>
+                                </span>
+                              )}
+                            </div>
+                            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-gray-600">
+                              <span className="font-mono font-semibold text-uploom-800">
+                                {project.payoutAmount !== null
+                                  ? formatINR(project.payoutAmount)
+                                  : 'Payout not set'}
+                              </span>
+                              <span className="text-gray-300">•</span>
+                              <span>
+                                {project.payoutPaid
+                                  ? 'Paid to sales'
+                                  : project.paymentReceived
+                                  ? 'Client paid · Ready to pay'
+                                  : 'Awaiting client payment'}
+                              </span>
+                              {assignedDevs.length > 0 && (
+                                <>
+                                  <span className="text-gray-300">•</span>
+                                  <span>
+                                    Devs: {assignedDevs.map((d) => d.fullName || d.email).join(', ')}
+                                  </span>
+                                </>
+                              )}
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-2 shrink-0">
+                            {!selectedEmployee.deletedAt && (
+                              <button
+                                type="button"
+                                onClick={() => openEditPayoutModal(project)}
+                                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-uploom-900 bg-white hover:bg-uploom-50 border border-uploom-200 rounded-lg transition-colors"
+                              >
+                                <Wallet className="w-3.5 h-3.5 text-uploom-600" />
+                                <span>Payout</span>
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => openProjectTimeline(project.id)}
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-950 bg-uploom-500 hover:bg-uploom-400 rounded-lg transition-colors"
+                            >
+                              <ListChecks className="w-3.5 h-3.5" />
+                              <span>Manage</span>
+                            </button>
+                          </div>
+                        </div>
+                        <div className="p-5">
+                          <ProjectTimeline
+                            leadId={project.id}
+                            stages={projectStageList}
+                            canEdit={false}
+                            onStagesChange={() => {}}
+                            compact={true}
+                          />
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            )}
+
+            {/* Sub-tab: Chronological Activity Log */}
+            {employeeDetailTab === 'activity' && (
+              <div className="bg-white border border-gray-200/90 rounded-2xl shadow-subtle overflow-hidden">
+                <div className="px-5 py-3.5 border-b border-gray-100 flex items-center gap-2">
+                  <Activity className="w-4 h-4 text-uploom-600" />
+                  <h3 className="text-sm font-bold text-gray-950">Chronological Activity Log</h3>
+                </div>
+                <div className="divide-y divide-gray-100">
+                  {selectedEmployeeActivity.map((event) => {
+                    const dotColor =
+                      event.type === 'approved' || event.type === 'stage'
+                        ? 'bg-uploom-500'
+                        : event.type === 'rejected'
+                        ? 'bg-rose-500'
+                        : event.type === 'submitted'
+                        ? 'bg-amber-500'
+                        : event.type === 'draft'
+                        ? 'bg-slate-400'
+                        : 'bg-indigo-500';
+                    return (
+                      <div key={event.id} className="px-5 py-3.5 flex items-start gap-3.5">
+                        <span className={`w-2.5 h-2.5 rounded-full mt-1.5 shrink-0 ${dotColor}`} />
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1">
+                            <p className="text-sm font-semibold text-gray-950">{event.title}</p>
+                            <span className="font-mono text-[11px] text-gray-400 shrink-0">
+                              {formatDateTime(event.timestamp)}
+                            </span>
+                          </div>
+                          <p className="text-xs text-gray-600 mt-0.5 break-words">{event.detail}</p>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
           </section>
-        ) : (
+          );
+        })() : (
           <>
             {/* Tab 0: Overview */}
             {activeTab === 'overview' && (
@@ -1566,11 +2191,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       return (
                         <div
                           key={emp.id}
-                          onClick={() => {
-                            setSelectedEmployeeId(emp.id);
-                            setLeadFilter('all');
-                            setLeadSearch('');
-                          }}
+                          onClick={() => openEmployeeDetail(emp.id)}
                           className="bg-white border border-gray-200/90 rounded-2xl p-4 sm:p-5 shadow-subtle hover:border-uploom-400 hover:shadow-card transition-all cursor-pointer group"
                         >
                           <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
@@ -1585,6 +2206,18 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                   </h3>
                                   <span className="font-mono text-[10px] font-semibold uppercase tracking-wider px-2 py-0.5 rounded-full bg-uploom-50 text-uploom-800 border border-uploom-200">
                                     {emp.department}
+                                  </span>
+                                  <span
+                                    className={`font-mono text-[10px] font-semibold px-2 py-0.5 rounded-full border ${
+                                      stats.totalLeads >= MAX_LEADS_PER_EMPLOYEE
+                                        ? 'bg-rose-50 text-rose-700 border-rose-200'
+                                        : stats.totalLeads >=
+                                          Math.floor(MAX_LEADS_PER_EMPLOYEE * 0.8)
+                                        ? 'bg-amber-50 text-amber-800 border-amber-200'
+                                        : 'bg-gray-50 text-gray-600 border-gray-200'
+                                    }`}
+                                  >
+                                    {stats.totalLeads}/{MAX_LEADS_PER_EMPLOYEE} stored
                                   </span>
                                   {emp.needsOnboarding && (
                                     <span className="font-mono text-[10px] font-semibold uppercase tracking-wider px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200">
@@ -1605,13 +2238,21 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             </div>
 
                             <div className="flex flex-wrap items-center justify-between lg:justify-end gap-4 sm:gap-6">
-                              <div className="grid grid-cols-4 gap-3 sm:gap-5 text-center">
+                              <div className="grid grid-cols-5 gap-2.5 sm:gap-4 text-center">
                                 <div>
                                   <p className="font-mono text-[10px] uppercase text-gray-400 font-semibold">
                                     Total
                                   </p>
                                   <p className="text-sm sm:text-base font-bold font-mono text-gray-950">
                                     {stats.totalLeads}
+                                  </p>
+                                </div>
+                                <div>
+                                  <p className="font-mono text-[10px] uppercase text-gray-500 font-semibold">
+                                    Drafts
+                                  </p>
+                                  <p className="text-sm sm:text-base font-bold font-mono text-gray-700">
+                                    {stats.draftLeads}
                                   </p>
                                 </div>
                                 <div>
@@ -2050,9 +2691,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                   {salesEmp && (
                                     <span>
                                       Sales:{' '}
-                                      <strong className="text-gray-900">
+                                      <button
+                                        type="button"
+                                        onClick={() => openEmployeeDetail(salesEmp.id, 'approved')}
+                                        className="font-semibold text-uploom-700 hover:underline"
+                                      >
                                         {salesEmp.fullName || salesEmp.email}
-                                      </strong>
+                                      </button>
                                     </span>
                                   )}
                                   {project.reviewedAt && (
@@ -2410,11 +3055,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             {!isManager && !isDeveloper && (
                               <button
                                 type="button"
-                                onClick={() => {
-                                  setSelectedEmployeeId(emp.id);
-                                  setLeadFilter('all');
-                                  setLeadSearch('');
-                                }}
+                                onClick={() => openEmployeeDetail(emp.id)}
                                 className="px-3.5 py-2 text-xs font-semibold text-gray-700 bg-white border border-gray-200 hover:bg-gray-50 rounded-xl transition-colors"
                               >
                                 View Data
@@ -2828,6 +3469,42 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         confirmLabel={`Archive for ${RETENTION_DAYS} Days`}
         onConfirm={handleRemoveEmployee}
         onCancel={() => setRemoveEmpTarget(null)}
+      />
+
+      {/* Delete Single Lead Confirm (non-approved) */}
+      <ConfirmDialog
+        open={Boolean(deleteLeadTarget)}
+        title="Delete Stored Lead"
+        tone="danger"
+        busy={actionBusy}
+        description={
+          deleteLeadTarget
+            ? `Permanently delete "${
+                deleteLeadTarget.clientName || deleteLeadTarget.companyName || 'Untitled Lead'
+              }" (${deleteLeadTarget.status})? This frees up 1 storage slot for the salesperson and cannot be undone.`
+            : ''
+        }
+        confirmLabel="Delete Lead"
+        onConfirm={handleDeleteLead}
+        onCancel={() => setDeleteLeadTarget(null)}
+      />
+
+      {/* Clear All Drafts for Employee Confirm */}
+      <ConfirmDialog
+        open={Boolean(clearDraftsTarget)}
+        title="Clear All Drafts"
+        tone="danger"
+        busy={actionBusy}
+        description={
+          clearDraftsTarget
+            ? `Delete every unsubmitted draft saved by ${
+                clearDraftsTarget.fullName || clearDraftsTarget.email
+              }? Pending, approved, and rejected leads will not be affected. This cannot be undone.`
+            : ''
+        }
+        confirmLabel="Clear Drafts"
+        onConfirm={handleClearEmployeeDrafts}
+        onCancel={() => setClearDraftsTarget(null)}
       />
 
       {/* Permanent Purge Confirm */}

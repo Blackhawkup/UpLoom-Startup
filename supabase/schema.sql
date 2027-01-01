@@ -57,7 +57,15 @@ create table if not exists public.leads (
     status = 'draft'
     or nullif(trim(email), '') is not null
     or nullif(trim(phone), '') is not null
-  )
+  ),
+  constraint leads_client_name_len check (char_length(client_name) <= 150),
+  constraint leads_company_name_len check (char_length(company_name) <= 150),
+  constraint leads_email_len check (char_length(email) <= 254),
+  constraint leads_phone_len check (char_length(phone) <= 40),
+  constraint leads_estimated_value_len check (char_length(estimated_value) <= 80),
+  constraint leads_requirements_len check (char_length(requirements) <= 4000),
+  constraint leads_payout_note_len check (char_length(payout_note) <= 1000),
+  constraint leads_rejection_reason_len check (char_length(rejection_reason) <= 1000)
 );
 
 create index if not exists idx_leads_employee_id on public.leads(employee_id);
@@ -85,6 +93,47 @@ drop trigger if exists trg_leads_updated_at on public.leads;
 create trigger trg_leads_updated_at
   before update on public.leads
   for each row execute function public.set_updated_at();
+
+-- Enforce per-employee lead storage cap (max 200 stored leads across all statuses)
+-- Uses a transaction-scoped advisory lock per employee to block concurrent insert races.
+create or replace function public.enforce_lead_storage_limit()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_max_leads constant integer := 200;
+  v_count integer;
+begin
+  if (select auth.uid()) is null
+     or (select auth.role()) = 'service_role'
+     or private.is_admin() then
+    return new;
+  end if;
+
+  perform pg_advisory_xact_lock(hashtextextended('leads_limit:' || new.employee_id::text, 0));
+
+  select count(*) into v_count
+  from public.leads
+  where employee_id = new.employee_id;
+
+  if v_count >= v_max_leads then
+    raise exception 'Lead storage limit reached (%/%). Please remove unused drafts or rejected leads before adding new ones.',
+      v_count, v_max_leads
+      using errcode = 'P0001';
+  end if;
+
+  return new;
+end;
+$$;
+
+revoke execute on function public.enforce_lead_storage_limit() from public, anon, authenticated;
+
+drop trigger if exists trg_leads_enforce_storage_limit on public.leads;
+create trigger trg_leads_enforce_storage_limit
+  before insert on public.leads
+  for each row execute function public.enforce_lead_storage_limit();
 
 -- 4. Private admin & manager check helpers (not exposed on /rest/v1/rpc/*)
 create or replace function private.is_admin()
@@ -198,7 +247,9 @@ create policy "leads_select_authenticated"
       employee_id = (select auth.uid())
       and exists (
         select 1 from public.profiles p
-        where p.id = (select auth.uid()) and p.deleted_at is null
+        where p.id = (select auth.uid())
+          and p.role = 'employee'
+          and p.deleted_at is null
       )
     )
   );
@@ -217,7 +268,9 @@ create policy "leads_insert_authenticated"
       and payout_paid = false
       and exists (
         select 1 from public.profiles p
-        where p.id = (select auth.uid()) and p.deleted_at is null
+        where p.id = (select auth.uid())
+          and p.role = 'employee'
+          and p.deleted_at is null
       )
     )
   );
@@ -233,7 +286,9 @@ create policy "leads_update_authenticated"
       and status <> 'approved'
       and exists (
         select 1 from public.profiles p
-        where p.id = (select auth.uid()) and p.deleted_at is null
+        where p.id = (select auth.uid())
+          and p.role = 'employee'
+          and p.deleted_at is null
       )
     )
   )
@@ -259,7 +314,9 @@ create policy "leads_delete_authenticated"
       and status <> 'approved'
       and exists (
         select 1 from public.profiles p
-        where p.id = (select auth.uid()) and p.deleted_at is null
+        where p.id = (select auth.uid())
+          and p.role = 'employee'
+          and p.deleted_at is null
       )
     )
   );

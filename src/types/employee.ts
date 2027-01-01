@@ -169,3 +169,16 @@ export interface SaveLeadInput {
 }
 
 export const RETENTION_DAYS = 90;
+
+export const MAX_LEADS_PER_EMPLOYEE = 200;
+
+export const LEAD_FIELD_LIMITS = {
+  clientName: 150,
+  companyName: 150,
+  email: 254,
+  phone: 40,
+  estimatedValue: 80,
+  requirements: 4000,
+  payoutNote: 1000,
+  rejectionReason: 1000,
+} as const;

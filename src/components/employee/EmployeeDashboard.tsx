@@ -28,8 +28,10 @@ import {
 import {
   EmployeeRecord,
   EmployeeStoreData,
+  LEAD_FIELD_LIMITS,
   LeadRecord,
   LeadStatus,
+  MAX_LEADS_PER_EMPLOYEE,
   ProjectStageRecord,
   SaveLeadInput,
 } from '../../types/employee';
@@ -232,6 +234,13 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
   };
 
   const stats = useMemo(() => computeEmployeeStats(myLeads), [myLeads]);
+  const isAtLeadLimit = myLeads.length >= MAX_LEADS_PER_EMPLOYEE;
+  const isNearLeadLimit =
+    !isAtLeadLimit && myLeads.length >= Math.floor(MAX_LEADS_PER_EMPLOYEE * 0.8);
+  const leadQuotaPct = Math.min(
+    100,
+    Math.round((myLeads.length / MAX_LEADS_PER_EMPLOYEE) * 100)
+  );
 
   const filteredLeads = useMemo(() => {
     const byStatus =
@@ -249,6 +258,14 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
   }, [myLeads, statusFilter, searchQuery]);
 
   const openAddLeadModal = () => {
+    if (isAtLeadLimit) {
+      setInlineError(
+        `You have reached the maximum of ${MAX_LEADS_PER_EMPLOYEE} stored leads. Remove unused drafts or rejected leads to add new ones.`
+      );
+      setActiveTab('leads');
+      return;
+    }
+    setInlineError(null);
     setEditingLead(null);
     setLeadForm(emptyLeadForm);
     setLeadFormError(null);
@@ -493,11 +510,19 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
         <button
           type="button"
           onClick={openAddLeadModal}
-          className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 sm:px-4 sm:py-2 text-xs sm:text-sm font-semibold text-slate-950 bg-uploom-500 hover:bg-uploom-400 active:scale-[0.99] rounded-full shadow-[0_4px_14px_-2px_rgba(0,209,178,0.4)] transition-all"
+          disabled={isAtLeadLimit}
+          title={
+            isAtLeadLimit
+              ? `Storage limit reached (${MAX_LEADS_PER_EMPLOYEE}/${MAX_LEADS_PER_EMPLOYEE})`
+              : `Add a new lead (${myLeads.length}/${MAX_LEADS_PER_EMPLOYEE} used)`
+          }
+          className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 sm:px-4 sm:py-2 text-xs sm:text-sm font-semibold text-slate-950 bg-uploom-500 hover:bg-uploom-400 disabled:bg-gray-200 disabled:text-gray-500 disabled:shadow-none disabled:cursor-not-allowed active:scale-[0.99] rounded-full shadow-[0_4px_14px_-2px_rgba(0,209,178,0.4)] transition-all"
         >
           <Plus className="w-4 h-4" />
-          <span className="hidden sm:inline">Add New Lead</span>
-          <span className="sm:hidden">Add</span>
+          <span className="hidden sm:inline">
+            {isAtLeadLimit ? `Limit Full (${MAX_LEADS_PER_EMPLOYEE})` : 'Add New Lead'}
+          </span>
+          <span className="sm:hidden">{isAtLeadLimit ? 'Full' : 'Add'}</span>
         </button>
       }
     >
@@ -518,6 +543,53 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
       {/* Overview Tab */}
       {activeTab === 'overview' && (
         <div className="space-y-6">
+          {/* Storage quota card */}
+          <div
+            className={`rounded-2xl p-4 sm:p-5 border shadow-subtle space-y-2 ${
+              isAtLeadLimit
+                ? 'bg-rose-50/70 border-rose-200'
+                : isNearLeadLimit
+                ? 'bg-amber-50/70 border-amber-200'
+                : 'bg-white border-gray-200/90'
+            }`}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <span className="font-mono uppercase tracking-wider font-semibold text-gray-700">
+                Lead Storage Quota
+              </span>
+              <span
+                className={`font-mono font-bold ${
+                  isAtLeadLimit
+                    ? 'text-rose-700'
+                    : isNearLeadLimit
+                    ? 'text-amber-800'
+                    : 'text-gray-900'
+                }`}
+              >
+                {myLeads.length} / {MAX_LEADS_PER_EMPLOYEE} stored
+              </span>
+            </div>
+            <div className="h-2 bg-gray-200/70 rounded-full overflow-hidden">
+              <div
+                className={`h-full rounded-full transition-all ${
+                  isAtLeadLimit
+                    ? 'bg-rose-500'
+                    : isNearLeadLimit
+                    ? 'bg-amber-500'
+                    : 'bg-uploom-500'
+                }`}
+                style={{ width: `${leadQuotaPct}%` }}
+              />
+            </div>
+            <p className="text-xs text-gray-600">
+              {isAtLeadLimit
+                ? 'Storage full. Remove unused drafts or rejected leads to free up slots for new prospects.'
+                : isNearLeadLimit
+                ? `Almost full — ${MAX_LEADS_PER_EMPLOYEE - myLeads.length} slots left. Clear old drafts or rejected leads anytime.`
+                : `You can store up to ${MAX_LEADS_PER_EMPLOYEE} leads at a time (drafts, pending, approved, and rejected combined).`}
+            </p>
+          </div>
+
           <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 sm:gap-4">
             <div className="bg-white border border-gray-200/90 rounded-2xl p-4 sm:p-5 shadow-subtle">
               <p className="font-mono text-[10px] uppercase tracking-wider text-gray-500 font-semibold">
@@ -864,6 +936,40 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
         {/* Filter & Search Bar */}
         {activeTab === 'leads' && (
         <>
+        <div
+          className={`rounded-xl px-4 py-2.5 border flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs ${
+            isAtLeadLimit
+              ? 'bg-rose-50 border-rose-200 text-rose-800'
+              : isNearLeadLimit
+              ? 'bg-amber-50 border-amber-200 text-amber-900'
+              : 'bg-white border-gray-200/90 text-gray-600'
+          }`}
+        >
+          <span>
+            <strong className="font-mono">
+              {myLeads.length} / {MAX_LEADS_PER_EMPLOYEE}
+            </strong>{' '}
+            leads stored
+            {isAtLeadLimit
+              ? ' · Limit reached. Delete unused drafts or rejected leads to add new ones.'
+              : isNearLeadLimit
+              ? ` · ${MAX_LEADS_PER_EMPLOYEE - myLeads.length} slots left.`
+              : ` (${MAX_LEADS_PER_EMPLOYEE - myLeads.length} slots remaining)`}
+          </span>
+          <div className="w-full sm:w-36 h-1.5 bg-gray-200/80 rounded-full overflow-hidden shrink-0">
+            <div
+              className={`h-full rounded-full ${
+                isAtLeadLimit
+                  ? 'bg-rose-500'
+                  : isNearLeadLimit
+                  ? 'bg-amber-500'
+                  : 'bg-uploom-500'
+              }`}
+              style={{ width: `${leadQuotaPct}%` }}
+            />
+          </div>
+        </div>
+
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1">
           <div className="flex flex-wrap items-center gap-1.5">
             {(['all', 'draft', 'pending', 'approved', 'rejected'] as const).map((status) => (
@@ -1119,6 +1225,7 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
               <input
                 id="lead-name"
                 type="text"
+                maxLength={LEAD_FIELD_LIMITS.clientName}
                 value={leadForm.clientName}
                 onChange={(e) => setLeadForm((p) => ({ ...p, clientName: e.target.value }))}
                 placeholder="e.g. Ananya Verma"
@@ -1136,6 +1243,7 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
               <input
                 id="lead-company"
                 type="text"
+                maxLength={LEAD_FIELD_LIMITS.companyName}
                 value={leadForm.companyName}
                 onChange={(e) => setLeadForm((p) => ({ ...p, companyName: e.target.value }))}
                 placeholder="e.g. Meridian Clinics"
@@ -1155,6 +1263,7 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
               <input
                 id="lead-email"
                 type="email"
+                maxLength={LEAD_FIELD_LIMITS.email}
                 value={leadForm.email}
                 onChange={(e) => {
                   setLeadForm((p) => ({ ...p, email: e.target.value }));
@@ -1175,6 +1284,7 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
               <input
                 id="lead-phone"
                 type="tel"
+                maxLength={LEAD_FIELD_LIMITS.phone}
                 value={leadForm.phone}
                 onChange={(e) => {
                   setLeadForm((p) => ({ ...p, phone: e.target.value }));
@@ -1196,6 +1306,7 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
             <input
               id="lead-est"
               type="text"
+              maxLength={LEAD_FIELD_LIMITS.estimatedValue}
               value={leadForm.estimatedValue}
               onChange={(e) => setLeadForm((p) => ({ ...p, estimatedValue: e.target.value }))}
               placeholder="e.g. ₹1.5 Lakhs"
@@ -1204,15 +1315,21 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
           </div>
 
           <div>
-            <label
-              htmlFor="lead-req"
-              className="block text-xs font-mono uppercase tracking-wider font-semibold text-gray-600 mb-1.5"
-            >
-              Requirements & Notes
-            </label>
+            <div className="flex items-center justify-between mb-1.5">
+              <label
+                htmlFor="lead-req"
+                className="text-xs font-mono uppercase tracking-wider font-semibold text-gray-600"
+              >
+                Requirements & Notes
+              </label>
+              <span className="font-mono text-[10px] text-gray-400">
+                {leadForm.requirements.length} / {LEAD_FIELD_LIMITS.requirements}
+              </span>
+            </div>
             <textarea
               id="lead-req"
               rows={4}
+              maxLength={LEAD_FIELD_LIMITS.requirements}
               value={leadForm.requirements}
               onChange={(e) => setLeadForm((p) => ({ ...p, requirements: e.target.value }))}
               placeholder="What does the client need? (e.g. website, CRM, AI voice receptionist, timeline, follow-up notes...)"

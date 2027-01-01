@@ -3,7 +3,9 @@ import {
   EmployeeDepartment,
   EmployeeRecord,
   EmployeeStoreData,
+  LEAD_FIELD_LIMITS,
   LeadRecord,
+  MAX_LEADS_PER_EMPLOYEE,
   SaveLeadInput,
   SessionUser,
 } from '../types/employee';
@@ -550,11 +552,65 @@ export async function sbUpdateEmployeeProfile(
   };
 }
 
+function validateLeadFieldLengths(input: SaveLeadInput): string | null {
+  if (input.clientName.trim().length > LEAD_FIELD_LIMITS.clientName) {
+    return `Contact name must be ${LEAD_FIELD_LIMITS.clientName} characters or fewer.`;
+  }
+  if (input.companyName.trim().length > LEAD_FIELD_LIMITS.companyName) {
+    return `Company name must be ${LEAD_FIELD_LIMITS.companyName} characters or fewer.`;
+  }
+  if (input.email.trim().length > LEAD_FIELD_LIMITS.email) {
+    return `Email address must be ${LEAD_FIELD_LIMITS.email} characters or fewer.`;
+  }
+  if (input.phone.trim().length > LEAD_FIELD_LIMITS.phone) {
+    return `Phone number must be ${LEAD_FIELD_LIMITS.phone} characters or fewer.`;
+  }
+  if (input.estimatedValue.trim().length > LEAD_FIELD_LIMITS.estimatedValue) {
+    return `Estimated value must be ${LEAD_FIELD_LIMITS.estimatedValue} characters or fewer.`;
+  }
+  if (input.requirements.trim().length > LEAD_FIELD_LIMITS.requirements) {
+    return `Requirements & notes must be ${LEAD_FIELD_LIMITS.requirements} characters or fewer.`;
+  }
+  return null;
+}
+
+function formatLeadWriteError(rawMessage: string, fallback: string): string {
+  if (!rawMessage) return fallback;
+  if (/Lead storage limit reached/i.test(rawMessage)) {
+    return rawMessage;
+  }
+  if (/leads_requirements_len/i.test(rawMessage)) {
+    return `Requirements & notes must be ${LEAD_FIELD_LIMITS.requirements} characters or fewer.`;
+  }
+  if (/leads_client_name_len|leads_company_name_len/i.test(rawMessage)) {
+    return `Contact and company names must be ${LEAD_FIELD_LIMITS.clientName} characters or fewer.`;
+  }
+  if (/leads_email_len/i.test(rawMessage)) {
+    return `Email address must be ${LEAD_FIELD_LIMITS.email} characters or fewer.`;
+  }
+  if (/leads_phone_len/i.test(rawMessage)) {
+    return `Phone number must be ${LEAD_FIELD_LIMITS.phone} characters or fewer.`;
+  }
+  if (/leads_estimated_value_len/i.test(rawMessage)) {
+    return `Estimated value must be ${LEAD_FIELD_LIMITS.estimatedValue} characters or fewer.`;
+  }
+  if (/leads_payout_note_len/i.test(rawMessage)) {
+    return `Payout note must be ${LEAD_FIELD_LIMITS.payoutNote} characters or fewer.`;
+  }
+  if (/leads_rejection_reason_len/i.test(rawMessage)) {
+    return `Rejection reason must be ${LEAD_FIELD_LIMITS.rejectionReason} characters or fewer.`;
+  }
+  return rawMessage;
+}
+
 export async function sbCreateLead(
   employeeId: string,
   input: SaveLeadInput,
   submitForApproval: boolean
 ): Promise<{ ok: true; lead: LeadRecord; store: EmployeeStoreData } | { ok: false; error: string }> {
+  const lengthErr = validateLeadFieldLengths(input);
+  if (lengthErr) return { ok: false, error: lengthErr };
+
   const email = input.email.trim();
   const phone = input.phone.trim();
   if (submitForApproval && !email && !phone) {
@@ -586,7 +642,13 @@ export async function sbCreateLead(
     .single();
 
   if (error || !data) {
-    return { ok: false, error: error?.message || 'Failed to save lead.' };
+    return {
+      ok: false,
+      error: formatLeadWriteError(
+        error?.message || '',
+        `Failed to save lead (max ${MAX_LEADS_PER_EMPLOYEE} leads per account).`
+      ),
+    };
   }
 
   const loaded = await sbFetchStoreForUser(employeeId);
@@ -602,6 +664,9 @@ export async function sbUpdateLead(
   input: SaveLeadInput,
   mode: 'keep' | 'draft' | 'submit'
 ): Promise<{ ok: true; lead: LeadRecord; store: EmployeeStoreData } | { ok: false; error: string }> {
+  const lengthErr = validateLeadFieldLengths(input);
+  if (lengthErr) return { ok: false, error: lengthErr };
+
   const email = input.email.trim();
   const phone = input.phone.trim();
   const shouldSubmit = mode === 'submit' || (mode === 'keep' && existingStatus === 'pending');
@@ -644,7 +709,10 @@ export async function sbUpdateLead(
     .single();
 
   if (error || !data) {
-    return { ok: false, error: error?.message || 'Failed to update lead.' };
+    return {
+      ok: false,
+      error: formatLeadWriteError(error?.message || '', 'Failed to update lead.'),
+    };
   }
 
   const loaded = await sbFetchStoreForUser(employeeId);
@@ -835,4 +903,56 @@ export async function sbUpdateLeadPayout(
   const loaded = await sbFetchStoreForUser(user.id);
   if (!loaded) return { ok: false, error: 'Failed to reload leads.' };
   return { ok: true, store: loaded.store };
+}
+
+export async function sbAdminDeleteLead(
+  leadId: string
+): Promise<{ ok: true; store: EmployeeStoreData } | { ok: false; error: string }> {
+  if (!isValidUuid(leadId)) return { ok: false, error: 'Invalid lead identifier.' };
+  const client = requireClient();
+  const {
+    data: { user },
+  } = await client.auth.getUser();
+  if (!user) return { ok: false, error: 'Session expired.' };
+
+  const { data: deleted, error } = await client
+    .from('leads')
+    .delete()
+    .eq('id', leadId)
+    .neq('status', 'approved')
+    .select('id')
+    .single();
+  if (error || !deleted) {
+    return {
+      ok: false,
+      error: error?.message || 'Lead could not be deleted (approved leads are protected).',
+    };
+  }
+  const loaded = await sbFetchStoreForUser(user.id);
+  if (!loaded) return { ok: false, error: 'Failed to reload leads.' };
+  return { ok: true, store: loaded.store };
+}
+
+export async function sbAdminDeleteEmployeeDrafts(
+  employeeId: string
+): Promise<{ ok: true; deletedCount: number; store: EmployeeStoreData } | { ok: false; error: string }> {
+  if (!isValidUuid(employeeId)) return { ok: false, error: 'Invalid employee identifier.' };
+  const client = requireClient();
+  const {
+    data: { user },
+  } = await client.auth.getUser();
+  if (!user) return { ok: false, error: 'Session expired.' };
+
+  const { data: deleted, error } = await client
+    .from('leads')
+    .delete()
+    .eq('employee_id', employeeId)
+    .eq('status', 'draft')
+    .select('id');
+  if (error) {
+    return { ok: false, error: error.message || 'Failed to delete drafts.' };
+  }
+  const loaded = await sbFetchStoreForUser(user.id);
+  if (!loaded) return { ok: false, error: 'Failed to reload leads.' };
+  return { ok: true, deletedCount: (deleted || []).length, store: loaded.store };
 }
