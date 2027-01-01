@@ -161,7 +161,7 @@ export const Footer: React.FC<FooterProps> = ({ onNavigate }) => {
               <div className="flex items-start gap-3">
                 <MapPin className="w-4 h-4 text-gray-400 shrink-0 mt-0.5" />
                 <span className="text-gray-400 text-xs leading-relaxed">
-                  46 SF, The White House, Sector 57,
+                  The White House, Sector 57,
                   <br />
                   Gurugram, Haryana 122003, India.
                 </span>

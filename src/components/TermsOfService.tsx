@@ -133,7 +133,7 @@ export const TermsOfService: React.FC<LegalPageProps> = ({ onBack }) => {
               <p className="font-bold text-gray-950">UpLoom Legal & Operations</p>
               <p>Email: official@uploom.co.in</p>
               <p>Phone: +91 9878727800</p>
-              <p>Address: 46 SF, The White House, Sector 57, Gurugram, Haryana 122003, India</p>
+              <p>Address: The White House, Sector 57, Gurugram, Haryana 122003, India</p>
             </div>
           </section>
         </div>

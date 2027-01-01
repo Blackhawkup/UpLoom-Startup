@@ -202,7 +202,7 @@ export const Contact: React.FC = () => {
                       Corporate Office
                     </span>
                     <p className="text-sm font-medium text-gray-900 leading-snug">
-                      46 SF, The White House, Sector 57,
+                      The White House, Sector 57,
                       <br />
                       Gurugram, Haryana 122003, India.
                     </p>

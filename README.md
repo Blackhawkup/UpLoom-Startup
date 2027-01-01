@@ -78,7 +78,7 @@ Production-ready digital presence for **UpLoom**, a technology and software solu
 - Verified Corporate Details:
   - **Email:** `official@uploom.co.in`
   - **Phone:** `+91 9878727800`
-  - **Office:** 46 SF, The White House, Sector 57, Gurugram, Haryana 122003, India
+  - **Office:** The White House, Sector 57, Gurugram, Haryana 122003, India
 - Form validation: Client-side validation, error feedback, mailto dispatch fallback, and 1-click clipboard inquiry copy.
 
 ### 8. Footer & Legal Pages (`src/components/Footer.tsx`, `PrivacyPolicy.tsx`, `TermsOfService.tsx`)
